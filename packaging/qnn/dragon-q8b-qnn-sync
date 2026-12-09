@@ -11,9 +11,9 @@ qnn_install_tmp=
 
 # Fallbacks used when running from git without the packaged conf. RPM builds
 # replace these from config/dragon-q8b.env.
-QAIRT_VERSION=2.53.0.261127
-QAIRT_DOWNLOAD_URL=https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.0.261127/v2.53.0.261127.zip
-QAIRT_ARCHIVE_SHA256=8984f54e1404afc04678dabb6cf4ee04d983143753061889da831f7ebadba580
+QAIRT_VERSION=2.53.40.261203
+QAIRT_DOWNLOAD_URL=https://softwarecenter.qualcomm.com/api/download/software/sdks/Qualcomm_AI_Runtime_Community/All/2.53.40.261203/v2.53.40.261203.zip
+QAIRT_ARCHIVE_SHA256=1e38c1a5e8548009d00a7759cdcd2c4f8e14adf5265bca8a33411a5617e7eaf5
 QAIRT_LICENSE_SHA256=ec1dccfdcba5c6e64126e84199b8362bf4999107bfa567ebe831dbb4c461692b
 QAIRT_TARGET=aarch64-oe-linux-gcc11.2
 QAIRT_DSP_ARCH=68
