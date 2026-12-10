@@ -43,7 +43,7 @@ Prepare the build directories and Fedora kernel source:
 ```shell
 mkdir -p build/kernel build/srpms
 ./scripts/prepare-kernel-source.sh \
-  --release 44 \
+  --release 45 \
   --output build/kernel
 ```
 
@@ -63,7 +63,7 @@ it:
 
 ```shell
 ./scripts/build-srpms.sh \
-  --release 44 \
+  --release 45 \
   --source-dir build/kernel/kernel \
   --output build/srpms
 ./scripts/validate-srpms.sh build/srpms
@@ -84,9 +84,9 @@ In the COPR web interface, create this project under your COPR username:
 <your-user>/dragon-q8b
 ```
 
-Enable the `fedora-44-aarch64` chroot. Fedora 44 and aarch64 are intentional:
+Enable the `fedora-45-aarch64` chroot. Fedora 45 and aarch64 are intentional:
 the Dragon Q8B is an ARM64 board and the repository is currently configured
-for Fedora 44.
+for Fedora 45.
 
 ### Configure COPR authentication
 
@@ -115,7 +115,7 @@ dependency-aware helper:
 ```shell
 ./scripts/submit-copr-builds.sh \
   --project <your-user>/dragon-q8b \
-  --chroot fedora-44-aarch64 \
+  --chroot fedora-45-aarch64 \
   --srpm-dir build/srpms
 ```
 
@@ -137,9 +137,9 @@ COPR_OWNER  = your COPR username
 COPR_CONFIG = complete contents of ~/.config/copr
 ```
 
-You can trigger a COPR publish via **Actions → Build and publish Fedora Dragon Q8B packages → Run workflow**. Path-filtered pushes to `main` and pull requests build and validate SRPMs (pushes also run QEMU E2E) but do not submit to COPR. The vendor refresh workflow commits pin updates (including Fedora `f44` kernel dist-git) to `main` and starts that same publish job.
+You can trigger a COPR publish via **Actions → Build and publish Fedora Dragon Q8B packages → Run workflow**. Path-filtered pushes to `main` and pull requests build and validate SRPMs (pushes also run QEMU E2E) but do not submit to COPR. The vendor refresh workflow commits pin updates (including Fedora `f45` kernel dist-git, once it passes `scripts/verify-kernel-build.sh`) to `main` and starts that same publish job.
 
-The publish workflow builds in a Fedora 44 container, runs Fedora QEMU aarch64
+The publish workflow builds in a Fedora 45 container, runs Fedora QEMU aarch64
 E2E validation (`scripts/test-e2e-qemu.sh`) against locally built RPMs, then
 submits the same SRPMs to `dragon-q8b`. QEMU is not a hardware substitute.
 
@@ -179,8 +179,19 @@ is running on the expected board:
 ```shell
 sudo COPR_OWNER=<your-user> \
   ./scripts/bootstrap-fedora-dragon-q8b.sh \
-  --copr <your-user>/dragon-q8b
+  --copr <your-user>/dragon-q8b --trial-boot
 ```
+
+`--trial-boot` keeps the current default boot entry and boots the Dragon Q8B
+kernel only once, on the next reboot. If the board does not come up (keep a
+serial console attached for the first boot), power-cycle it and it starts the
+kernel that works today. When it does come up, make the Q8B kernel the default
+with the `grubby --set-default` command the script prints. Without the option
+the Q8B kernel becomes the default immediately, as any new Fedora kernel does.
+
+After that, `dnf upgrade` keeps a Q8B kernel as the default when Fedora ships
+a newer stock kernel, and dnf refuses to remove the Q8B kernel through its
+kernel retention limit (see "Kernels and `dnf upgrade`" in the README).
 
 Do not use `--force` on a real board unless you understand which hardware or
 release checks it bypasses. The script does not flash SPI/UEFI firmware,
@@ -191,8 +202,8 @@ Heatsink 6845B PWM fan is controlled autonomously by firmware running on the
 Qualcomm Hexagon ADSP (`qcadsp8280.mbn`). When Linux loads the ADSP firmware,
 fan speed is regulated automatically based on temperature and system load. If
 ADSP firmware is absent, the fan spins at full speed as a hardware fail-safe. No
-Device Tree overlay or Linux `pwm-fan` configuration is needed. Default thermal
-governor is `power_allocator` for SoC thermal throttling. Board-owned kernel
+Device Tree overlay or Linux `pwm-fan` configuration is needed. The thermal
+governor stays `step_wise`, the default of Fedora's kernel. Board-owned kernel
 arguments such as `clk_ignore_unused` are appended to Fedora's command line.
 
 ## 5. Validate the hardware

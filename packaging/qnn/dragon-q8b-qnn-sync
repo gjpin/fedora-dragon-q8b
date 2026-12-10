@@ -125,7 +125,7 @@ show_status() {
 check_board() {
     [[ "$(uname -m)" == aarch64 ]] || die "QAIRT target runtime requires aarch64"
     if [[ "${QNN_SKIP_BOARD_CHECK:-0}" != 1 && -r /proc/device-tree/compatible ]]; then
-        tr '\0' '\n' < /proc/device-tree/compatible | grep -Fxq 'radxa,dragon-q8b' ||
+        grep -Fxq 'radxa,dragon-q8b' <<<"$(tr '\0' '\n' < /proc/device-tree/compatible)" ||
             die "this installer supports only the Radxa Dragon Q8B"
     fi
 }
@@ -146,9 +146,44 @@ verify_archive() {
 }
 
 write_ld_so_conf() {
-    local dest=/etc/ld.so.conf.d/dragon-q8b-qnn.conf
+    local dest=/etc/ld.so.conf.d/dragon-q8b-qnn.conf tmp
     install -d -m0755 "$(dirname "$dest")"
-    printf '/opt/qualcomm/qairt/current/lib/%s\n' "$QAIRT_TARGET" > "$dest"
+    tmp=$(mktemp "$(dirname "$dest")/.dragon-q8b-qnn.XXXXXX")
+    printf '/opt/qualcomm/qairt/current/lib/%s\n' "$QAIRT_TARGET" > "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$dest"
+}
+
+# One install at a time: the RPM-started upgrade service and a manual
+# "dragon-q8b-qnn install" would otherwise unpack into the same release.
+lock_install() {
+    install -d -m0755 "$QNN_STATE_DIR"
+    exec 9>"$QNN_STATE_DIR/install.lock"
+    if ! flock -n 9; then
+        echo "Another QAIRT install is running; waiting for it to finish" >&2
+        flock 9
+    fi
+}
+
+# Each unpacked SDK is several gigabytes. Once a release is active, remove
+# the other release directories and any interrupted unpack.
+prune_old_releases() {
+    local keep=$1 dir name
+    [[ -d "$QNN_BASE_DIR/releases/$keep" ]] || return 0
+    for dir in "$QNN_BASE_DIR"/releases/*/; do
+        dir=${dir%/}
+        [[ -d "$dir" && ! -L "$dir" ]] || continue
+        name=${dir##*/}
+        [[ "$name" != "$keep" ]] || continue
+        [[ "$name" =~ ^[0-9]+(\.[0-9]+)+$ ]] || continue
+        echo "Removing old QAIRT release $name"
+        rm -rf -- "$dir"
+    done
+    for dir in "$QNN_BASE_DIR"/.install.*/; do
+        dir=${dir%/}
+        [[ -d "$dir" && ! -L "$dir" && "$dir" != "$qnn_install_tmp" ]] || continue
+        rm -rf -- "$dir"
+    done
 }
 
 activate_release() {
@@ -160,6 +195,7 @@ activate_release() {
     printf '%s\n' "$license_hash" > "$QNN_STATE_DIR/accepted-license-sha256"
     write_ld_so_conf
     command -v ldconfig >/dev/null 2>&1 && ldconfig
+    prune_old_releases "$version"
 }
 
 install_runtime() {
@@ -171,6 +207,7 @@ install_runtime() {
     fi
     [[ $EUID -eq 0 ]] || die "installation requires root privileges"
     check_board
+    lock_install
 
     target_dir="$QNN_BASE_DIR/releases/$QAIRT_VERSION"
     if [[ -d "$target_dir" ]] && release_complete "$target_dir" && \

@@ -55,29 +55,23 @@ expected=$(cd "$repo_root" && find vendor -type f ! -path vendor/SHA256SUMS ! -n
 [[ "$listed" == "$expected" ]] || die "SHA256SUMS does not match vendored source inputs"
 (cd "$repo_root" && sha256sum --check vendor/SHA256SUMS) || die "vendor checksum validation failed"
 
-radxa_dts="$repo_root/vendor/radxa/kernel/sc8280xp-radxa-dragon-q8b.dts"
-[[ -r "$radxa_dts" ]] || die "missing Radxa Q8B DTS"
-check_lock_hash radxa_kernel_dts_sha256 vendor/radxa/kernel/sc8280xp-radxa-dragon-q8b.dts
-for marker in \
-    'compatible = "radxa,dragon-q8b", "qcom,sc8280xp"' \
-    'qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn' \
-    'qcom/vpu/vpu20_p4_gen2_s6.mbn' \
-    'QPS615' \
-    'qcom,wcd9385-codec'; do
-    grep -Fq "$marker" "$radxa_dts" || die "DTS is missing expected marker: $marker"
-done
-grep -Fq 'qcom,no-battery' "$radxa_dts" || die "DTS is missing qcom,no-battery on pmic-glink"
-
 patch_dir="$repo_root/vendor/armbian/sc8280xp-edge-patches"
 patch_manifest="$repo_root/config/armbian-sc8280xp-edge-patches.sha256"
 [[ -d "$patch_dir" ]] || die "missing Armbian patch directory"
-armbian_dts_patch=0005-arm64-dts-sc8280xp-add-radxa-dragon-q8b.patch
-[[ ! -e "$patch_dir/$armbian_dts_patch" ]] || \
-    die "Armbian Q8B DTS patch must not be vendored"
-! grep -Fxq "$armbian_dts_patch" "$repo_root/config/armbian-sc8280xp-edge-patches.list" || \
-    die "Armbian Q8B DTS patch must not be listed"
+bash "$repo_root/scripts/check-armbian-queue.sh" \
+    --patch-dir "$patch_dir" \
+    --patch-list "$repo_root/config/armbian-sc8280xp-edge-patches.list" >/dev/null || \
+    die "Armbian patch queue check failed"
 (cd "$patch_dir" && sha256sum --check "$patch_manifest") || \
     die "Armbian patch checksum validation failed"
+# The vendored directory holds exactly the listed patches.
+vendored_patches=$(cd "$patch_dir" && for patch in *.patch; do
+    [[ -f "$patch" ]] && printf '%s\n' "$patch"
+done | LC_ALL=C sort)
+listed_patches=$(awk 'NF && $1 !~ /^#/ {print $1}' \
+    "$repo_root/config/armbian-sc8280xp-edge-patches.list" | LC_ALL=C sort)
+[[ "$vendored_patches" == "$listed_patches" ]] || \
+    die "vendored Armbian patches do not match the patch list"
 while IFS= read -r patch_name; do
     [[ -z "$patch_name" || "$patch_name" == \#* ]] && continue
     [[ -r "$patch_dir/$patch_name" ]] || die "patch listed but not vendored: $patch_name"
@@ -103,12 +97,13 @@ check_lock_hash alsa_ucm_archive_sha256 \
     "vendor/radxa/alsa/alsa-ucm-conf-${ALSA_UCM_VERSION}.tar.gz"
 check_lock_hash patch_manifest_sha256 config/armbian-sc8280xp-edge-patches.sha256
 
-fastrpc_archive="$repo_root/vendor/qualcomm/fastrpc/fastrpc-${FASTRPC_VERSION}.tar.gz"
-[[ -r "$fastrpc_archive" ]] || die "missing Qualcomm FastRPC archive"
-tar -tzf "$fastrpc_archive" >/dev/null || die "invalid Qualcomm FastRPC archive"
-archive_has_license "$fastrpc_archive" || die "Qualcomm FastRPC archive has no license file"
-check_lock_hash fastrpc_archive_sha256 \
-    "vendor/qualcomm/fastrpc/fastrpc-${FASTRPC_VERSION}.tar.gz"
+[[ ! -e "$repo_root/vendor/qualcomm/fastrpc" ]] || \
+    die "FastRPC comes from Fedora; vendor/qualcomm/fastrpc must not exist"
+[[ ! -e "$repo_root/vendor/radxa/kernel" ]] || \
+    die "the Q8B DTS comes from the Armbian queue; vendor/radxa/kernel must not exist"
+if grep -Eq '^(RADXA_KERNEL_|FASTRPC_)' "$repo_root/config/dragon-q8b.env"; then
+    die "config/dragon-q8b.env still has RADXA_KERNEL_*/FASTRPC_* pins"
+fi
 
 [[ "$(lock_value qairt_version)" == "$QAIRT_VERSION" ]] || die "QAIRT version lock mismatch"
 [[ "$(lock_value qairt_download_url)" == "$QAIRT_DOWNLOAD_URL" ]] || die "QAIRT URL lock mismatch"
@@ -117,6 +112,7 @@ check_lock_hash fastrpc_archive_sha256 \
 [[ "$(lock_value qairt_target)" == "$QAIRT_TARGET" ]] || die "QAIRT target lock mismatch"
 [[ "$(lock_value qairt_dsp_arch)" == "$QAIRT_DSP_ARCH" ]] || die "QAIRT DSP architecture lock mismatch"
 [[ "$QAIRT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "QAIRT version is not a four-part Community Edition id"
+[[ "$QAIRT_DOWNLOAD_URL" =~ ^https://[A-Za-z0-9._/-]+$ ]] || die "QAIRT download URL has unexpected characters"
 [[ "$QAIRT_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]] || die "QAIRT archive checksum is invalid"
 [[ ! "$QAIRT_ARCHIVE_SHA256" =~ ^0{64}$ ]] || die "QAIRT archive checksum is unset"
 

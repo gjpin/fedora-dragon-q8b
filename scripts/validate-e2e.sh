@@ -93,7 +93,7 @@ run_check "Architecture is aarch64" check_arch
 
 check_dt_compatible() {
     if [[ -r /proc/device-tree/compatible ]]; then
-        tr '\0' '\n' < /proc/device-tree/compatible | grep -Fxq 'radxa,dragon-q8b'
+        grep -Fxq 'radxa,dragon-q8b' <<<"$(tr '\0' '\n' < /proc/device-tree/compatible)"
     elif [[ $allow_virtual -eq 1 ]]; then
         return 0
     else
@@ -122,6 +122,7 @@ core_packages=(
     dragon-q8b-alsa-ucm
     dragon-q8b-fastrpc
     fastrpc
+    fastrpc-services
 )
 
 for pkg in "${core_packages[@]}"; do
@@ -176,6 +177,8 @@ done
 echo
 echo "--- Section 3: Supplemental Firmware & DSP Binaries ---"
 
+# Firmware the Q8B DTS requests. Some come from Fedora qcom-firmware as .xz
+# (the kernel loader tries the plain name first, then .xz).
 firmware_files=(
     "/usr/lib/firmware/qcom/sc8280xp/qccdsp8280.mbn"
     "/usr/lib/firmware/qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn"
@@ -184,12 +187,23 @@ firmware_files=(
 )
 
 for fw in "${firmware_files[@]}"; do
-    if [[ -f "$fw" && -s "$fw" ]]; then
+    if [[ -s "$fw" ]]; then
         log_ok "Firmware blob $(basename "$fw") exists and is non-empty ($fw)"
+    elif [[ -s "$fw.xz" ]]; then
+        log_ok "Firmware blob $(basename "$fw") exists as Fedora .xz ($fw.xz)"
     else
-        log_fail "Firmware blob $(basename "$fw") exists" "file missing or empty at $fw"
+        log_fail "Firmware blob $(basename "$fw") exists" "file missing or empty at $fw(.xz)"
     fi
 done
+
+# Fedora qcom-firmware ships the identical VPU blob; the Q8B package must not
+# shadow it with an uncompressed copy.
+vpu_owner=$(rpm -qf --qf '%{NAME}\n' /usr/lib/firmware/qcom/vpu/vpu20_p4_gen2_s6.mbn 2>/dev/null | head -n1 || true)
+if [[ "$vpu_owner" == dragon-q8b-firmware ]]; then
+    log_fail "VPU firmware comes from Fedora" "dragon-q8b-firmware still ships vpu20_p4_gen2_s6.mbn"
+else
+    log_ok "VPU firmware is not shadowed by dragon-q8b-firmware"
+fi
 
 dsp_dir="/usr/share/qcom/sc8280xp/radxa/dragon-q8b/dsp"
 if [[ -d "$dsp_dir" ]]; then
@@ -420,10 +434,40 @@ if command -v grubby >/dev/null 2>&1; then
         log_skip "grubby BLS cmdline check" "no boot entries in this VM"
     fi
 fi
-if [[ -x /usr/lib/kernel/install.d/50-dragon-q8b.install && -x /usr/lib/kernel/install.d/91-dragon-q8b.install ]]; then
-    log_ok "kernel-install plugins 50-dragon-q8b and 91-dragon-q8b are installed"
+if [[ -x /usr/lib/kernel/install.d/50-dragon-q8b.install && -x /usr/lib/kernel/install.d/91-dragon-q8b.install && \
+        -x /usr/lib/kernel/install.d/96-dragon-q8b.install ]]; then
+    log_ok "kernel-install plugins 50-, 91- and 96-dragon-q8b are installed"
 else
-    log_fail "kernel-install plugins" "missing 50/91-dragon-q8b.install"
+    log_fail "kernel-install plugins" "missing 50/91/96-dragon-q8b.install"
+fi
+# Fedora's 95-set-boot-entry.install makes a new kernel the default; the
+# default-entry guard only works when it sorts after that plugin.
+if [[ -e /usr/lib/kernel/install.d/95-set-boot-entry.install ]]; then
+    log_ok "default-entry guard (96) sorts after Fedora's 95-set-boot-entry.install"
+elif [[ $allow_virtual -eq 1 ]]; then
+    log_skip "default-entry guard ordering" "95-set-boot-entry.install is not installed in this VM"
+else
+    log_fail "default-entry guard ordering" "Fedora's 95-set-boot-entry.install is missing; the 96 guard assumes it"
+fi
+# grub2-mkconfig rewrites every entry's options from GRUB_CMDLINE_LINUX.
+if [[ -f /etc/default/grub && -f /var/lib/dragon-q8b/cmdline-owned ]]; then
+    grub_cmdline=$(grep '^GRUB_CMDLINE_LINUX=' /etc/default/grub | tail -n1 || true)
+    if grep -qw 'clk_ignore_unused' <<< "$grub_cmdline"; then
+        log_ok "clk_ignore_unused is recorded in GRUB_CMDLINE_LINUX"
+    else
+        log_fail "clk_ignore_unused in GRUB_CMDLINE_LINUX" "grub2-mkconfig would strip it from every boot entry"
+    fi
+fi
+if [[ -f /etc/dnf/protected.d/dragon-q8b-kernel.conf ]] || ! rpm -q dragon-q8b-kernel >/dev/null 2>&1; then
+    log_ok "dragon-q8b-kernel is protected from dnf's kernel retention limit (or not installed)"
+else
+    log_fail "dnf protection for dragon-q8b-kernel" "missing /etc/dnf/protected.d/dragon-q8b-kernel.conf"
+fi
+if grep -Eq 'force_drivers.*[[:space:]]ufshcd_pltfrm[[:space:]]' /etc/dracut.conf.d/40-dragon-q8b.conf 2>/dev/null && \
+        ! grep -q 'ufshcd_platform' /etc/dracut.conf.d/40-dragon-q8b.conf; then
+    log_ok "dracut forces the real UFS platform module (ufshcd_pltfrm)"
+else
+    log_fail "dracut forced drivers" "40-dragon-q8b.conf must force ufshcd_pltfrm, not ufshcd_platform"
 fi
 
 if [[ $skip_dracut_build -eq 0 ]] && command -v dracut >/dev/null 2>&1; then
@@ -541,7 +585,7 @@ fi
 if command -v dsp_check >/dev/null 2>&1; then
     log_ok "dsp_check is installed"
 else
-    log_skip "dsp_check is installed" "not shipped by FastRPC 1.0.6"
+    log_skip "dsp_check is installed" "not shipped by Fedora fastrpc"
 fi
 
 fastrpc_profile="/etc/profile.d/dragon-q8b-fastrpc.sh"
@@ -613,7 +657,8 @@ fi
 echo
 echo "--- Section 10: ALSA UCM Profiles ---"
 
-ucm_dir="/etc/alsa/ucm2/Qualcomm/sc8280xp"
+# alsa-lib only searches /usr/share/alsa/ucm2 (or $ALSA_CONFIG_UCM2).
+ucm_dir="/usr/share/alsa/ucm2/Qualcomm/sc8280xp"
 if [[ -d "$ucm_dir" ]]; then
     log_ok "ALSA UCM Qualcomm SC8280XP directory exists ($ucm_dir)"
     
@@ -630,16 +675,44 @@ if [[ -d "$ucm_dir" ]]; then
             log_fail "ALSA UCM profile file $f exists" "missing $ucm_dir/$f"
         fi
     done
-    if [[ -f "$ucm_dir/sc8280xp.conf" ]]; then
-        log_fail "ALSA UCM does not replace Fedora sc8280xp.conf" "unexpected $ucm_dir/sc8280xp.conf"
+    soc_owner=$(rpm -qf --qf '%{NAME}\n' "$ucm_dir/sc8280xp.conf" 2>/dev/null | head -n1 || true)
+    if [[ "$soc_owner" == dragon-q8b-alsa-ucm ]]; then
+        log_fail "ALSA UCM does not replace Fedora sc8280xp.conf" "dragon-q8b-alsa-ucm owns $ucm_dir/sc8280xp.conf"
     else
         log_ok "ALSA UCM overlay does not replace Fedora sc8280xp.conf"
     fi
-    confd="/etc/alsa/ucm2/conf.d/sc8280xp/RadxaComputerCo.Ltd.-RadxaDragonQ8B.conf"
+    if [[ -e /etc/alsa/ucm2 ]] && grep -q dragon-q8b-alsa-ucm <<<"$(rpm -qf /etc/alsa/ucm2 2>/dev/null)"; then
+        log_fail "ALSA UCM is not installed under /etc" "dragon-q8b-alsa-ucm still owns /etc/alsa/ucm2 (alsa-lib never reads it)"
+    fi
+    confd_dir="/usr/share/alsa/ucm2/conf.d/sc8280xp"
+    confd="$confd_dir/RadxaComputerCo.Ltd.-RadxaDragonQ8B.conf"
     if [[ -f "$confd" ]] && grep -q 'Radxa-Dragon-Q8B.conf' "$confd"; then
-        log_ok "ALSA UCM conf.d DMI match is installed"
+        log_ok "ALSA UCM conf.d profile is installed"
     else
-        log_fail "ALSA UCM conf.d DMI match" "missing $confd"
+        log_fail "ALSA UCM conf.d profile" "missing $confd"
+    fi
+    # The card long name comes from DMI, so the lookup must not depend on one
+    # guessed file name: aliases for the likely names plus a runtime helper.
+    if [[ -e "$confd_dir/SC8280XP-Radxa-Dragon-Q8B.conf" && -e "$confd_dir/RadxaComputerShenzhenCo.Ltd.-RadxaDragonQ8B.conf" ]]; then
+        log_ok "ALSA UCM conf.d aliases for other card long names resolve"
+    else
+        log_fail "ALSA UCM conf.d aliases" "missing or dangling alias in $confd_dir"
+    fi
+    ucm_link="/usr/libexec/dragon-q8b-ucm-link"
+    if [[ -x "$ucm_link" && -f /usr/lib/systemd/system/dragon-q8b-ucm-link.service && \
+            -f /usr/lib/udev/rules.d/85-dragon-q8b-ucm.rules ]]; then
+        ucm_tmp=$(mktemp -d)
+        printf ' 0 [SC8280XPRadxaDr]: sc8280xp - SC8280XP-Radxa-Dragon-Q8B\n                      RadxaComputerCo.Ltd.-RadxaDragonQ8B-E2E\n' > "$ucm_tmp/cards"
+        cp "$confd" "$ucm_tmp/"
+        DRAGON_Q8B_UCM_DIR="$ucm_tmp" DRAGON_Q8B_ASOUND_CARDS="$ucm_tmp/cards" "$ucm_link" 2>/dev/null || true
+        if [[ "$(readlink "$ucm_tmp/RadxaComputerCo.Ltd.-RadxaDragonQ8B-E2E.conf" 2>/dev/null)" == "${confd##*/}" ]]; then
+            log_ok "ALSA UCM link helper links the profile to an unlisted card long name"
+        else
+            log_fail "ALSA UCM link helper" "no symlink was created for an unlisted card long name"
+        fi
+        rm -rf "$ucm_tmp"
+    else
+        log_fail "ALSA UCM link helper installed" "missing $ucm_link, its unit, or its udev rule"
     fi
 else
     log_fail "ALSA UCM directory exists" "missing directory $ucm_dir"
@@ -713,13 +786,21 @@ fi
 thermal_conf="/etc/dragon-q8b/thermal.conf"
 if [[ -f "$thermal_conf" ]]; then
     log_ok "Thermal configuration file $thermal_conf exists"
-    if grep -Eq '^[[:space:]]*GOVERNOR=power_allocator' "$thermal_conf"; then
-        log_ok "Thermal configuration defaults to power_allocator"
+    # Fedora kernels build step_wise, fair_share and user_space only.
+    if grep -Eq '^[[:space:]]*GOVERNOR=step_wise' "$thermal_conf"; then
+        log_ok "Thermal configuration defaults to step_wise (a governor Fedora's kernel builds)"
     else
-        log_fail "Thermal configuration default governor" "expected GOVERNOR=power_allocator in $thermal_conf"
+        log_fail "Thermal configuration default governor" "expected GOVERNOR=step_wise in $thermal_conf"
     fi
 else
     log_fail "Thermal configuration file exists" "missing $thermal_conf"
+fi
+if [[ -e /usr/lib/tmpfiles.d/dragon-q8b-thermal.conf ]]; then
+    log_fail "Thermal tmpfiles rule removed" "/usr/lib/tmpfiles.d/dragon-q8b-thermal.conf writes a governor at every boot"
+elif [[ -f /usr/lib/udev/rules.d/85-dragon-q8b-thermal.rules ]]; then
+    log_ok "Thermal governor is applied to late thermal zones by a udev rule"
+else
+    log_fail "Thermal udev rule" "missing /usr/lib/udev/rules.d/85-dragon-q8b-thermal.rules"
 fi
 
 # -----------------------------------------------------------------------------

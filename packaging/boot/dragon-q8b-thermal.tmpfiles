@@ -1,3 +1,0 @@
-# Set the default thermal governor early at boot. dragon-q8b-thermal.service then
-# applies any persistent policy configured in /etc/dragon-q8b/thermal.conf.
-w /sys/class/thermal/thermal_zone*/policy - - - - power_allocator

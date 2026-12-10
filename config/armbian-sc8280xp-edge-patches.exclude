@@ -1,0 +1,23 @@
+# Armbian sc8280xp-edge patches that the Dragon Q8B kernel deliberately skips.
+# refresh-vendor.sh generates armbian-sc8280xp-edge-patches.list from every
+# *.patch in Armbian's patch/kernel/archive/sc8280xp-edge minus these names,
+# so new upstream patches are picked up automatically and then gated by
+# scripts/verify-kernel-build.sh before they reach main.
+#
+# Armbian's own Radxa Dragon Q8B board series (the DTS and its follow-ups) is
+# part of the queue: it is the device tree the queue's drivers are written
+# and tested against, so it must not be excluded.
+#
+# After editing this file run scripts/apply-armbian-excludes.sh (offline) to
+# drop newly excluded patches from the list, manifests and vendor tree. A
+# patch removed from this file comes back on the next scripts/refresh-vendor.sh.
+#
+# Format: one patch filename per line; text after the name is the reason.
+
+# Other boards.
+0301-arm64-dts-qcom-sc8280xp-x13s-Add-camera-rotation.patch      Lenovo ThinkPad X13s only
+0304-lenovo-thinkpad-x13s-ec-v6.patch                            Lenovo ThinkPad X13s embedded controller only
+
+# Armbian build-system tweaks that do not belong in a Fedora kernel.
+general-dtc-enable-symbols-node.patch                            global -@ for every DTB; Q8B sets DTC_FLAGS itself
+general-fortify-disable-colored-diagnostics-in-test_fortify.patch Armbian build log cosmetics

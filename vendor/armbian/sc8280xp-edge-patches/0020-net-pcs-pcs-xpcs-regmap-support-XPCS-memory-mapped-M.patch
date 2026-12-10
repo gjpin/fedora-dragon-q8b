@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Daniel Thompson <daniel@riscstar.com>
-Date: Thu, 4 Jun 2026 20:00:10 -0500
+Date: Thu, 26 Feb 2026 15:18:02 +0000
 Subject: net: pcs: pcs-xpcs-regmap: support XPCS memory-mapped MDIO bus via
  regmap
 
@@ -17,6 +17,9 @@ an XPCS using is regmap for the memory-mapped MDIO bus.
 
 Signed-off-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Alex Elder <elder@riscstar.com>
+(cherry picked from commit 8e845755234380313b49ec078c9503085f0a0504)
+[SuperKali: ported from radxa/kernel linux-7.0.11, fix the MAINTAINERS entry]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
  MAINTAINERS                         |   2 +
  drivers/net/pcs/Makefile            |   4 +-
@@ -28,14 +31,14 @@ diff --git a/MAINTAINERS b/MAINTAINERS
 index 111111111111..222222222222 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -25912,8 +25912,10 @@ F:	drivers/net/ethernet/synopsys/
+@@ -26538,8 +26538,10 @@ F:	drivers/net/ethernet/synopsys/
  SYNOPSYS DESIGNWARE ETHERNET XPCS DRIVER
  L:	netdev@vger.kernel.org
  S:	Orphan
 +F:	drivers/net/pcs/pcs-xpcs-regmap.c
  F:	drivers/net/pcs/pcs-xpcs.c
  F:	drivers/net/pcs/pcs-xpcs.h
-+F	include/linux/pcs/pcs-xpcs-regmap.h
++F:	include/linux/pcs/pcs-xpcs-regmap.h
  F:	include/linux/pcs/pcs-xpcs.h
  
  SYNOPSYS DESIGNWARE HDMI RX CONTROLLER DRIVER

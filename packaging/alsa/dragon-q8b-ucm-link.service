@@ -1,0 +1,7 @@
+[Unit]
+Description=Link the Dragon Q8B ALSA UCM profile to the sound card's long name
+ConditionPathExists=/proc/asound/cards
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/dragon-q8b-ucm-link

@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Give a Bluetooth controller that has no usable address a stable public one.
+#
+# Some controllers (typically UART-attached Qualcomm ones) come up
+# "unconfigured" because neither the device nor the device tree provides a
+# public address. Only those are touched: a controller that already has an
+# address, such as a USB-attached M.2 card with a factory address, is left
+# alone.
 set -Eeuo pipefail
 
 log() { printf '[dragon-q8b-bt] %s\n' "$*" >&2; }
@@ -11,6 +18,10 @@ fi
 
 if [[ -n "$configured" && "$configured" != auto ]]; then
     address=$configured
+    [[ "$address" =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]] || {
+        log "PUBLIC_ADDR in $config is not a Bluetooth address; leaving controllers unchanged"
+        exit 0
+    }
 else
     machine_id=$(cat /etc/machine-id)
     [[ "$machine_id" =~ ^[[:xdigit:]]{32}$ ]] || {
@@ -31,17 +42,40 @@ if ! command -v btmgmt >/dev/null 2>&1; then
     exit 0
 fi
 
+# Indexes of controllers that btmgmt reports as unconfigured because they
+# are missing a public address:
+#   hci0:   Unconfigured controller
+#           ...
+#           missing options: public-address
+unconfigured_indexes() {
+    awk '
+        /^hci[0-9]+:/ { index_name = $1; sub(/^hci/, "", index_name); sub(/:.*/, "", index_name) }
+        /missing options:/ && /public-address/ && index_name != "" { print index_name }
+    '
+}
+
+seen_controller=0
 for attempt in {1..5}; do
-    [[ $attempt -eq 1 ]] || log "waiting for Bluetooth controller ($attempt/5)"
-    if timeout 2 btmgmt info >/dev/null 2>&1; then
-        if timeout 2 btmgmt --index 0 public-addr "$address" >/dev/null 2>&1 || \
-           echo "yes" | timeout 2 btmgmt public-addr "$address" >/dev/null 2>&1; then
-            log "configured public Bluetooth address $address"
-            exit 0
-        fi
+    [[ $attempt -eq 1 ]] || sleep 1
+    info=$(timeout 2 btmgmt info 2>/dev/null || true)
+    grep -q '^hci[0-9]' <<<"$info" || continue
+    seen_controller=1
+    mapfile -t indexes < <(unconfigured_indexes <<<"$info")
+    if [[ ${#indexes[@]} -eq 0 ]]; then
+        log "every Bluetooth controller already has an address; nothing to do"
+        exit 0
     fi
-    sleep 1
+    # One generated address serves one controller.
+    if timeout 2 btmgmt --index "${indexes[0]}" public-addr "$address" >/dev/null 2>&1; then
+        log "configured public Bluetooth address $address on hci${indexes[0]}"
+        exit 0
+    fi
+    log "could not set the public address on hci${indexes[0]} (attempt $attempt/5)"
 done
 
-log "Bluetooth controller was not ready; bluetoothd may retry during startup"
+if [[ "$seen_controller" -eq 0 ]]; then
+    log "no Bluetooth controller is present"
+else
+    log "the Bluetooth controller did not accept a public address"
+fi
 exit 0

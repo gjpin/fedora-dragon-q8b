@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# kernel-install plugin: keep a kernel that ships the Q8B DTB as the default
+# boot entry when a stock Fedora kernel is installed.
+#
+# Must sort after Fedora's 95-set-boot-entry.install: that plugin is what
+# promotes the newly installed kernel to the default (saved_entry), so an
+# earlier plugin still sees the old default and cannot react to the change.
+set -Eeuo pipefail
+
+COMMAND=${1:-}
+KERNEL_VERSION=${2:-}
+
+[[ -n "$KERNEL_VERSION" ]] || exit 0
+state_file="/run/dragon-q8b/default-before-$KERNEL_VERSION"
+if [[ "$COMMAND" != add ]]; then
+    rm -f "$state_file" 2>/dev/null || :
+    exit 0
+fi
+
+dtb_relpath=qcom/sc8280xp-radxa-dragon-q8b.dtb
+has_q8b_dtb() {
+    local v=$1
+    [[ -f "/usr/lib/modules/$v/dtb/$dtb_relpath" || -f "/boot/dtb-$v/$dtb_relpath" ]]
+}
+
+# Stock Fedora kernels do not ship the Q8B DTB, yet Fedora makes every newly
+# installed kernel the default. When that just happened to a default that was
+# a Q8B kernel, put that kernel back. Stock kernels stay installed as fallback
+# entries. If the previous default was itself a stock kernel, the user chose
+# to run stock kernels and Fedora's choice is left alone.
+keep_q8b_default() {
+    local current previous="" previous_version target="" v
+    has_q8b_dtb "$KERNEL_VERSION" && return 0
+    command -v grubby >/dev/null 2>&1 || return 0
+    current=$(grubby --default-kernel 2>/dev/null || true)
+    [[ "$current" == */vmlinuz-"$KERNEL_VERSION" ]] || return 0
+
+    [[ -r "$state_file" ]] && previous=$(head -n1 "$state_file" 2>/dev/null || true)
+    previous_version=${previous##*/vmlinuz-}
+    if [[ -n "$previous" && "$previous_version" != "$KERNEL_VERSION" ]]; then
+        has_q8b_dtb "$previous_version" || return 0
+        [[ -f "$previous" ]] && target=$previous
+    fi
+    if [[ -z "$target" ]]; then
+        # Previous default unknown or gone: newest installed Q8B kernel.
+        while IFS= read -r v; do
+            [[ -n "$v" && "$v" != "$KERNEL_VERSION" && -f "/boot/vmlinuz-$v" ]] || continue
+            has_q8b_dtb "$v" && target="/boot/vmlinuz-$v"
+        done < <(find /usr/lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort -V)
+    fi
+    [[ -n "$target" ]] || return 0
+    if grubby --set-default "$target" >/dev/null 2>&1; then
+        printf '[dragon-q8b-boot] %s has no Q8B DTB; default boot entry kept on %s\n' \
+            "$KERNEL_VERSION" "${target##*/vmlinuz-}" >&2
+    else
+        printf '[dragon-q8b-boot] could not keep the default boot entry on %s\n' \
+            "${target##*/vmlinuz-}" >&2
+    fi
+}
+keep_q8b_default || :
+rm -f "$state_file" 2>/dev/null || :
+exit 0

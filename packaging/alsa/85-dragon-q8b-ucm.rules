@@ -1,0 +1,3 @@
+# When a sound card registers, make sure ALSA UCM can find the Dragon Q8B
+# profile under the card's long name (see dragon-q8b-ucm-link).
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="card[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="dragon-q8b-ucm-link.service"

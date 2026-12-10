@@ -96,12 +96,29 @@ while IFS= read -r line || [ -n "$line" ]; do
     # Pass packaged paths as printf arguments. bash printf must not see
     # an RPM macro in the format string (percent-brace is not a conversion).
     printf '%%s\n' "$packaged" >> q8b-firmware.files
+    # Own the board-specific parent directories so they do not stay behind
+    # after removal. /usr/lib/firmware/qcom/sc8280xp and above belong to
+    # Fedora's firmware packages.
+    parent=$(dirname "$packaged")
+    while :; do
+        case "$parent" in
+            %{_datadir}/qcom|%{_datadir}/qcom/*|%{_prefix}/lib/firmware/qcom/sc8280xp/?*)
+                printf '%%%%dir %%s\n' "$parent" >> q8b-firmware.files
+                parent=$(dirname "$parent")
+                ;;
+            *) break ;;
+        esac
+    done
 done < %{SOURCE1}
+sort -u -o q8b-firmware.files q8b-firmware.files
 
 %files -f q8b-firmware.files
 %license %{_licensedir}/%{name}/LICENSE
 
 %changelog
+* Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.2.41-4
+- Own the board-specific firmware and DSP parent directories.
+
 * Sun Aug 30 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.2.41-3
 - Write firmware file lists with printf %%s so RPM macros are not format strings.
 

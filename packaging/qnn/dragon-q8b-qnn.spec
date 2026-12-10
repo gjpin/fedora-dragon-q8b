@@ -14,6 +14,7 @@ Requires:       coreutils
 Requires:       curl
 Requires:       glibc
 Requires:       unzip
+Requires:       util-linux
 Requires:       systemd
 Requires:       dragon-q8b-fastrpc
 Requires:       dragon-q8b-firmware
@@ -65,14 +66,21 @@ fi
 %files
 %dir %{_prefix}/lib/dragon-q8b
 %{_prefix}/lib/dragon-q8b/qnn.conf
+%dir %{_sysconfdir}/dragon-q8b
 %config(noreplace) %{_sysconfdir}/dragon-q8b/qnn.conf
-%{_sysconfdir}/profile.d/dragon-q8b-qnn.sh
-%{_sysconfdir}/ld.so.conf.d/dragon-q8b-qnn.conf
+%config %{_sysconfdir}/profile.d/dragon-q8b-qnn.sh
+# Rewritten by dragon-q8b-qnn when it activates a release.
+%config %{_sysconfdir}/ld.so.conf.d/dragon-q8b-qnn.conf
 %{_bindir}/dragon-q8b-qnn
 %{_libexecdir}/dragon-q8b-qnn-sync
 %{_unitdir}/dragon-q8b-qnn-upgrade.service
 
 %changelog
+* Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.3.0-2
+- Serialize installs with a lock, remove superseded SDK releases after a new
+  one is active, and write the ld.so drop-in atomically.
+- Mark the files under /etc as config and own /etc/dragon-q8b.
+
 * Sun Aug 30 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.3.0-1
 - Follow Software Center Community Edition pins; silent refresh after first license accept.
 

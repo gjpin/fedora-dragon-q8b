@@ -5,9 +5,11 @@ SC8280XP / Snapdragon 8cx Gen 3).
 
 This project builds a Fedora kernel from Fedora's kernel source, carries the
 Q8B/SC8280XP board patch series, packages Radxa's supplemental firmware, and
-publishes every custom RPM through COPR. Radxa OS is the primary compatibility
-reference; Armbian's SC8280XP edge patches are a pinned secondary source for
-kernel changes.
+publishes every custom RPM through COPR. The kernel patches and the Q8B board
+device tree both come from Armbian's pinned `sc8280xp-edge` queue, because the
+drivers in that queue (for example the TC956x Ethernet stack) are written
+against that device tree. Radxa supplies the firmware, the expansion-header
+overlays, and the ALSA UCM profiles.
 
 ## Install on a Dragon Q8B
 
@@ -30,16 +32,70 @@ kernel, firmware, boot/initramfs integration, overlays, and Q8B ALSA UCM
 overlay. It does not flash SPI/UEFI firmware, remove old kernels, perform a
 full system upgrade, or reboot automatically.
 
+Like any newly installed Fedora kernel, the Dragon Q8B kernel becomes the
+default boot entry. To try it once without changing the default, add
+`--trial-boot`: only the next boot uses the Q8B kernel, and if the board does
+not come up, a power cycle returns to the kernel that works today. When it
+does come up, make it the default with the `grubby --set-default` command the
+script prints.
+
 Use `--force` only for packaging tests. A real board should identify itself as
 `radxa,dragon-q8b` in the device tree and run aarch64 Fedora.
 
+### Kernels and `dnf upgrade`
+
+Stock Fedora kernels stay installed as fallback boot entries, but they do not
+ship the Q8B device tree. Two mechanisms keep a routine `dnf upgrade` from
+moving the board onto one:
+
+- `96-dragon-q8b.install` runs after Fedora has made a newly installed kernel
+  the default. If that kernel has no Q8B device tree and the previous default
+  was a Q8B kernel, the previous default is restored. A default that was
+  already a stock kernel is left alone.
+- `dragon-q8b-kernel` is listed in `/etc/dnf/protected.d`. dnf keeps three
+  kernels and never removes the running one, but the Q8B kernel sorts older
+  than the stock kernel of the same version. While a stock kernel is running,
+  two further stock kernel updates would therefore remove the Q8B kernel, and
+  with it `dragon-q8b-kernel` and `dragon-q8b-support`. With the protection
+  dnf stops with an error naming the protected package instead. Boot the Q8B
+  kernel and upgrade again, or skip kernels for that run with
+  `sudo dnf upgrade --exclude='kernel*'`. To uninstall the support bundle,
+  empty `/etc/dnf/protected.d/dragon-q8b-kernel.conf` first
+  (`sudo truncate -s 0 /etc/dnf/protected.d/dragon-q8b-kernel.conf`).
+
 ## COPR and GitHub Actions
 
-The scheduled refresh workflow checks Radxa kernel, firmware, overlays, ALSA
-UCM, Armbian, and Fedora `f44` kernel dist-git revisions. When one changes, it
-updates the pins, commits them to `main`, and starts the build workflow. That
-run builds SRPMs, executes QEMU E2E against locally built RPMs, and, if the
-tests pass, submits the SRPMs to COPR (`dragon-q8b`).
+The scheduled refresh workflow checks Radxa firmware, overlays, ALSA
+UCM, Armbian `sc8280xp-edge`, and Fedora `f45` kernel dist-git revisions. When
+one changes, it updates the pins, commits them to `main`, and starts the build
+workflow. That run builds SRPMs, executes QEMU E2E against locally built RPMs,
+and, if the tests pass, submits the SRPMs to COPR (`dragon-q8b`).
+
+New kernel inputs (a Fedora kernel update or a changed Armbian queue) must
+first pass `scripts/verify-kernel-build.sh --compile`: every queued patch
+applies, Fedora's `%prep` accepts `config/kernel-local`, the Q8B DTB compiles
+and has what the packages and drivers rely on, every packaged overlay applies
+to it, and the patched sources compile with Fedora's aarch64 config. A
+candidate that fails is pushed to the `bot/kernel-refresh` branch with a pull
+request for review, and `main` keeps the previous kernel pins while the
+non-kernel updates still land. For that pull request to be opened, allow
+GitHub Actions to create pull requests in the repository settings.
+
+To unblock a candidate, push fixes to `bot/kernel-refresh` and merge the pull
+request. The nightly job replaces that branch only while it holds nothing but
+its own commits, so pushed fixes are not overwritten. If Fedora's sources
+cannot be downloaded, the kernel pins are simply kept for that night and no
+pull request is opened.
+
+The Armbian queue is every patch in Armbian's `sc8280xp-edge` directory except
+those in `config/armbian-sc8280xp-edge-patches.exclude` (other boards and
+build-system tweaks). To drop a patch, add it to that file and run
+`scripts/apply-armbian-excludes.sh`, which updates the patch list, the
+checksum manifests and the lock without network access. A patch that needs a
+reviewed rebase onto Fedora's tree lives in
+`config/armbian-sc8280xp-edge-overrides/` and is used only while the upstream
+patch still has the checksum recorded in
+`config/armbian-sc8280xp-edge-overrides.sha256`.
 
 Large Radxa source archives use Git LFS. After cloning, run `git lfs install`
 and `git lfs pull` before building locally. The build uses the vendored
@@ -52,21 +108,32 @@ Configure these repository secrets before scheduled publishing:
 - `COPR_CONFIG`: the complete `~/.config/copr` file contents for `copr-cli`.
 
 Path-filtered pushes and pull requests build and validate source RPMs in a
-Fedora container. Pushes to `main` also run QEMU E2E. COPR publish happens only
-when a maintainer runs **Build and publish Fedora Dragon Q8B packages** or when
-the vendor refresh workflow starts that job. QEMU is not a substitute for
+Fedora container. Pushes to `main` also run QEMU E2E and then publish the
+affected packages to COPR, so merging a pull request (including a reviewed
+kernel refresh) publishes it. The vendor refresh workflow and a maintainer
+running **Build and publish Fedora Dragon Q8B packages** publish the same way;
+pull requests never do. Only the packages whose inputs changed are rebuilt: a
+firmware-only refresh does not ship a new kernel. QEMU is not a substitute for
 hardware.
 
 There is no modem/`rmtfs` stack. Wi-Fi and Bluetooth use the M.2 E-key slot.
+The device tree enables the slot's PCIe lane (Wi-Fi) and leaves its UART
+disabled, so Bluetooth works for cards that attach it over USB, not for
+UART-only Bluetooth. `dragon-q8b-bt.service` gives a controller that has no
+address of its own a stable one and never changes a factory address.
 The optional Heatsink 6845B PWM fan is controlled autonomously by firmware
 running on the Qualcomm Hexagon ADSP (`remoteproc_adsp`, `qcadsp8280.mbn`). When
 Linux loads the ADSP firmware, fan speed is regulated automatically based on
 system load and temperature telemetry. If ADSP firmware is not loaded, the fan
 spins at full speed as a hardware fail-safe. No Device Tree overlay or Linux
 `pwm-fan` driver is required.
-The default thermal governor is `power_allocator` for SoC thermal throttling.
+The thermal governor stays `step_wise`, the default of Fedora's kernel, which
+does not build Radxa OS's `power_allocator`; `dragon-q8b-thermal` can select
+any governor the running kernel offers.
 Board-owned kernel arguments such as `clk_ignore_unused` are appended to
-Fedora's existing command line.
+Fedora's existing command line: to every boot entry, to an existing
+`/etc/kernel/cmdline`, and to `GRUB_CMDLINE_LINUX` in `/etc/default/grub` so
+that `grub2-mkconfig` keeps them.
 
 ## QEMU End-to-End Testing
 
@@ -89,15 +156,15 @@ To run only the E2E tests against already-published packages in GitHub Actions w
 
 The runner automatically selects native hardware acceleration (`-accel hvf` on macOS Apple Silicon, `-accel kvm` on Linux with KVM, or `-accel tcg` for software emulation). It boots a Fedora aarch64 Cloud VM with UEFI firmware, installs the Dragon Q8B support bundle, and validates:
 
-- **Firmware & DSP runtime**: Radxa supplemental CDSP, ADSP, QUPv3, VPU blobs, and DSP runtime libraries.
+- **Firmware & DSP runtime**: Radxa supplemental CDSP, ADSP and QUPv3 blobs and DSP runtime libraries; the VPU blob comes from Fedora's `qcom-firmware`.
 - **Kernel & DTB**: Dragon Q8B DTB decompilation, compatible matching, SoundWire/WCD9385 codec, remoteproc SoC definitions.
 - **Device Tree Overlays**: Validates syntax and fragments for all expansion and PCIe overlays.
 - **Boot & Dracut Initramfs Policy**: Validates Qualcomm drivers and firmware inclusion in dracut initramfs and tests `/usr/libexec/dragon-q8b-refresh-boot`.
 - **Bluetooth Service**: Validates deterministic locally-administered MAC generation and systemd service.
-- **FastRPC Runtime**: Validates `libcdsprpc.so`, `libadsprpc.so`, upstream `60-fastrpc.rules` (0640 + group `fastrpc`), and DSP search-path environment variables. `dsp_check` is optional (not in FastRPC 1.0.6).
+- **FastRPC Runtime**: Validates `libcdsprpc.so`, `libadsprpc.so`, upstream `60-fastrpc.rules` (0640 + group `fastrpc`), and DSP search-path environment variables. FastRPC comes from Fedora's `fastrpc` and `fastrpc-services`; `dsp_check` is optional (not shipped by Fedora's fastrpc).
 - **QNN / QAIRT Integration**: Optional `dragon-q8b-qnn` Recommends. When installed, validates the checksum-pinned Qualcomm Software Center Community Edition metadata, installer CLI, license disclosure, and ld.so/profile configuration. The first install requires `--accept-license`. Later `dnf update` refreshes the SDK silently when the bundled license PDF is unchanged. Hardware validation runs after the SDK is installed on a physical Q8B.
-- **ALSA UCM Profiles**: Validates Dragon Q8B UCM2 profiles and the conf.d DMI match. Fedora's SoC `sc8280xp.conf` is not replaced.
-- **Thermal Management**: Validates `dragon-q8b-thermal`, default `power_allocator`, packaged tmpfiles, and thermal configuration persistence.
+- **ALSA UCM Profiles**: Validates Dragon Q8B UCM2 profiles under `/usr/share/alsa/ucm2` (the only tree alsa-lib reads), the conf.d aliases for the likely sound card long names, and the helper that links the profile to the actual long name. Fedora's SoC `sc8280xp.conf` is not replaced.
+- **Thermal Management**: Validates `dragon-q8b-thermal`, the `step_wise` default, the udev rule for late thermal zones, and thermal configuration persistence.
 
 ## Local Fedora build
 
@@ -113,7 +180,7 @@ mkdir -p build/kernel build/srpms
 git lfs pull
 ./scripts/validate-vendor.sh
 ./scripts/prepare-kernel-source.sh \
-  --release 44 \
+  --release 45 \
   --output build/kernel
 ./scripts/check-patch-redundancy.sh \
   --kernel-dir build/kernel/kernel \
@@ -121,7 +188,7 @@ git lfs pull
   --patch-list config/armbian-sc8280xp-edge-patches.list \
   --output build/kernel/patch-status.tsv
 ./scripts/build-srpms.sh \
-  --release 44 \
+  --release 45 \
   --source-dir build/kernel/kernel \
   --output build/srpms
 ./scripts/validate-srpms.sh build/srpms
@@ -130,7 +197,19 @@ git lfs pull
 The kernel build starts from Fedora's `kernel.spec`; it is not a Debian
 kernel repackaging. CI uses `.dragonq8b.<run>.<attempt>` for the kernel and a
 matching unique release for every support RPM, so repeated builds cannot reuse
-an older COPR NVR. Stock Fedora kernels remain available as rollback entries.
+an older COPR NVR. See "Kernels and `dnf upgrade`" above for how stock Fedora
+kernels are handled on the board.
+
+To check the kernel inputs without a full kernel build (the same gate the
+refresh workflow uses; `--compile` needs an aarch64 host and also
+`openssl-devel`, `elfutils-libelf-devel`, `dwarves` and `perl-interpreter`):
+
+```shell
+./scripts/verify-kernel-build.sh --release 45 --work build/kernel-verify --compile
+```
+
+The gate does not link the kernel or run modpost; the COPR build is the first
+full build.
 
 The redundancy report tests each patch against the post-Fedora-patch source.
 `FEDORA_PRESENT_EXACT` means Fedora already contains that exact change;

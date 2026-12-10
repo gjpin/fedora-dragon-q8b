@@ -18,7 +18,7 @@ Options:
 
 Known packages:
   kernel, dragon-q8b-firmware, dragon-q8b-boot, dragon-q8b-overlays,
-  dragon-q8b-alsa-ucm, fastrpc, dragon-q8b-qnn,
+  dragon-q8b-alsa-ucm, dragon-q8b-fastrpc, dragon-q8b-qnn,
   dragon-q8b-kernel, dragon-q8b-support
 EOF
 }
@@ -29,7 +29,7 @@ ALL_PACKAGES=(
     dragon-q8b-boot
     dragon-q8b-overlays
     dragon-q8b-alsa-ucm
-    fastrpc
+    dragon-q8b-fastrpc
     dragon-q8b-qnn
     dragon-q8b-kernel
     dragon-q8b-support
@@ -42,7 +42,7 @@ normalize_pkg_name() {
         boot|dragon-q8b-boot) echo "dragon-q8b-boot" ;;
         overlays|dragon-q8b-overlays) echo "dragon-q8b-overlays" ;;
         alsa|alsa-ucm|dragon-q8b-alsa|dragon-q8b-alsa-ucm) echo "dragon-q8b-alsa-ucm" ;;
-        fastrpc|dragon-q8b-fastrpc) echo "fastrpc" ;;
+        fastrpc|dragon-q8b-fastrpc) echo "dragon-q8b-fastrpc" ;;
         qnn|dragon-q8b-qnn) echo "dragon-q8b-qnn" ;;
         kernel-meta|dragon-q8b-kernel) echo "dragon-q8b-kernel" ;;
         meta|support|dragon-q8b-support) echo "dragon-q8b-support" ;;
@@ -193,8 +193,8 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 packaging/alsa/*|vendor/radxa/alsa/*)
                     select_pkg dragon-q8b-alsa-ucm
                     ;;
-                packaging/fastrpc/*|vendor/qualcomm/fastrpc/*)
-                    select_pkg fastrpc
+                packaging/fastrpc/*)
+                    select_pkg dragon-q8b-fastrpc
                     ;;
                 packaging/qnn/*|scripts/qairt-catalog.sh)
                     select_pkg dragon-q8b-qnn
@@ -209,9 +209,9 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                     select_pkg kernel
                     select_pkg dragon-q8b-kernel
                     ;;
-                vendor/armbian/sc8280xp-edge-patches/*|vendor/radxa/kernel/*|\
-                config/armbian-sc8280xp-edge-patches.*|scripts/prepare-kernel-source.sh|\
-                scripts/check-patch-redundancy.sh)
+                vendor/armbian/sc8280xp-edge-patches/*|\
+                config/armbian-sc8280xp-edge-*|scripts/prepare-kernel-source.sh|\
+                scripts/check-patch-redundancy.sh|scripts/check-armbian-queue.sh)
                     select_pkg kernel
                     select_pkg dragon-q8b-kernel
                     ;;
@@ -222,11 +222,16 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                         if grep -Eq 'RADXA_FIRMWARE' <<< "$env_diff"; then select_pkg dragon-q8b-firmware; fi
                         if grep -Eq 'RADXA_OVERLAYS' <<< "$env_diff"; then select_pkg dragon-q8b-overlays; fi
                         if grep -Eq 'ALSA_UCM' <<< "$env_diff"; then select_pkg dragon-q8b-alsa-ucm; fi
-                        if grep -Eq 'FASTRPC' <<< "$env_diff"; then select_pkg fastrpc; fi
                         if grep -Eq 'QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
-                        if grep -Eq 'ARMBIAN|RADXA_KERNEL|FEDORA_RELEASE|FEDORA_KERNEL' <<< "$env_diff"; then
+                        if grep -Eq 'ARMBIAN|FEDORA_KERNEL' <<< "$env_diff"; then
                             select_pkg kernel
                             select_pkg dragon-q8b-kernel
+                        fi
+                        # A new Fedora release rebuilds everything for the new chroot.
+                        if grep -Eq '^[+-]FEDORA_RELEASE=' <<< "$env_diff"; then
+                            for p in "${ALL_PACKAGES[@]}"; do
+                                selected_packages["$p"]=1
+                            done
                         fi
                     else
                         for p in "${ALL_PACKAGES[@]}"; do
@@ -234,7 +239,39 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                         done
                     fi
                     ;;
-                scripts/build-srpms.sh|packaging/inputs.lock)
+                packaging/inputs.lock)
+                    # Every refresh rewrites the lock, so map the keys that
+                    # changed to their packages instead of rebuilding all of
+                    # them (a firmware-only refresh must not ship a new kernel).
+                    if [[ -n "$base_ref" ]] && git rev-parse --verify "$base_ref" >/dev/null 2>&1; then
+                        while IFS= read -r lock_key; do
+                            case "$lock_key" in
+                                '') ;;
+                                radxa_firmware*) select_pkg dragon-q8b-firmware ;;
+                                radxa_overlays*) select_pkg dragon-q8b-overlays ;;
+                                alsa_ucm*) select_pkg dragon-q8b-alsa-ucm ;;
+                                qairt*) select_pkg dragon-q8b-qnn ;;
+                                armbian*|patch_manifest*|fedora_kernel*)
+                                    select_pkg kernel
+                                    select_pkg dragon-q8b-kernel
+                                    ;;
+                                # Keys of inputs that are no longer vendored.
+                                radxa_kernel*|fastrpc*) ;;
+                                *)
+                                    for p in "${ALL_PACKAGES[@]}"; do
+                                        selected_packages["$p"]=1
+                                    done
+                                    ;;
+                            esac
+                        done < <(git diff "$base_ref" "$head_ref" -- packaging/inputs.lock 2>/dev/null | \
+                            sed -n 's/^[+-]\([a-z0-9_]*\):.*/\1/p' | LC_ALL=C sort -u)
+                    else
+                        for p in "${ALL_PACKAGES[@]}"; do
+                            selected_packages["$p"]=1
+                        done
+                    fi
+                    ;;
+                scripts/build-srpms.sh)
                     for p in "${ALL_PACKAGES[@]}"; do
                         selected_packages["$p"]=1
                     done

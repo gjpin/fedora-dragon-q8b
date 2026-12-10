@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # kernel-install plugin: merge Q8B overlays after the BLS entry exists
-# (90-loaderentry.install) and append board-owned cmdline tokens.
+# (90-loaderentry.install) and append board-owned cmdline tokens. It also
+# records the current default boot entry for 96-dragon-q8b.install, because
+# Fedora's 95-set-boot-entry.install is what makes the new kernel the default.
 set -Eeuo pipefail
 
 COMMAND=${1:-}
@@ -14,5 +16,15 @@ if [[ -x /usr/libexec/dragon-q8b-refresh-boot ]]; then
 fi
 if [[ -x /usr/libexec/dragon-q8b-cmdline ]]; then
     /usr/libexec/dragon-q8b-cmdline apply --kernel-version "$KERNEL_VERSION" || :
+fi
+
+# 20-grub.install only stages the new kernel (tmp_saved_entry), so grubby
+# still reports the default from before this kernel was installed.
+state_dir=/run/dragon-q8b
+if command -v grubby >/dev/null 2>&1; then
+    previous=$(grubby --default-kernel 2>/dev/null || true)
+    if [[ "$previous" == /* ]] && mkdir -p "$state_dir" 2>/dev/null; then
+        printf '%s\n' "$previous" > "$state_dir/default-before-$KERNEL_VERSION" 2>/dev/null || :
+    fi
 fi
 exit 0

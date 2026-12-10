@@ -44,7 +44,7 @@ read_enabled() {
 
 write_enabled() {
     local tmp
-    tmp=$(mktemp)
+    tmp=$(mktemp "$(dirname "$conf")/.overlays.conf.XXXXXX")
     {
         printf '%s\n' '# Enabled Dragon Q8B device-tree overlays (basenames without .dtbo).'
         printf '%s\n' '# Managed by dragon-q8b-overlay.'
@@ -113,12 +113,15 @@ case "$command" in
         while IFS= read -r name; do
             [[ -n "${selected[$name]:-}" ]] && names+=("$name")
         done < <(list_available)
-        snapshot=$(mktemp)
+        snapshot=$(mktemp "$(dirname "$conf")/.overlays.conf.XXXXXX")
         cp -a "$conf" "$snapshot"
         write_enabled "${names[@]}"
         if ! refresh_kernels; then
             mv "$snapshot" "$conf"
-            die "overlay merge failed; restored $conf"
+            # Some kernels may already carry the new overlay set; re-merge
+            # every DTB from the restored config so all entries match it.
+            /usr/libexec/dragon-q8b-refresh-boot --best-effort || :
+            die "overlay merge failed; restored $conf and re-merged all kernels"
         fi
         rm -f "$snapshot"
         log "updated $conf; reboot to load the merged DTB"

@@ -9,6 +9,9 @@ Prepare the unmodified Fedora kernel source and classify a downstream patch
 queue against it. The kernel directory must be a Fedora kernel dist-git
 checkout; its working tree may contain the generated Q8B patch.
 
+Exit status 75 means Fedora's sources could not be downloaded (network or
+infrastructure), as opposed to a patch that needs review.
+
 Statuses in the report:
   FEDORA_PRESENT_EXACT       Fedora's prepared source reverses the patch.
   REQUIRED                   The patch applies to the effective source tree.
@@ -80,7 +83,19 @@ fedora_commit=$(git -C "$stock_dir" rev-parse HEAD)
 
 mkdir -p "$rpmbuild_topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 echo "Fetching Fedora sources listed by the stock kernel.spec"
-(cd "$stock_dir" && fedpkg sources)
+sources_ok=0
+for attempt in 1 2 3 4; do
+    if (cd "$stock_dir" && fedpkg sources); then
+        sources_ok=1
+        break
+    fi
+    echo "fedpkg sources failed (attempt $attempt/4)" >&2
+    sleep $((attempt * 15))
+done
+[[ "$sources_ok" -eq 1 ]] || {
+    echo "patch-redundancy: could not download Fedora kernel sources; treating as an infrastructure failure" >&2
+    exit 75
+}
 
 cp "$stock_dir/kernel.spec" "$rpmbuild_topdir/SPECS/kernel.spec"
 find "$stock_dir" -maxdepth 1 -type f ! -name kernel.spec \
@@ -160,43 +175,36 @@ if [[ $review -gt 0 ]]; then
     exit 1
 fi
 
-# Combined COPR patch is REQUIRED queue entries, the Q8B DTS new-file patch,
-# and a Makefile hunk generated from the Fedora tree after %prep plus the
-# REQUIRED patches (so the hunk applies at the end of the combined patch).
-dts_patch="$kernel_dir/dragon-q8b-dts.patch"
-[[ -r "$dts_patch" ]] || die "missing DTS patch from prepare-kernel-source: $dts_patch"
+# Combined COPR patch is the REQUIRED queue entries plus a Makefile hunk that
+# builds the Q8B DTB with overlay symbols (-@). The hunk is generated from the
+# Fedora tree after %prep plus the REQUIRED patches, so it applies at the end
+# of the combined patch and is not frozen to a line number.
+q8b_dts="$working_tree/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts"
+[[ -r "$q8b_dts" ]] || die "the queue did not create sc8280xp-radxa-dragon-q8b.dts"
 makefile="$working_tree/arch/arm64/boot/dts/qcom/Makefile"
 [[ -r "$makefile" ]] || die "missing Fedora DTS Makefile after rpmbuild -bp: $makefile"
+grep -Fq 'sc8280xp-radxa-dragon-q8b.dtb' "$makefile" || \
+    die "the queue did not add sc8280xp-radxa-dragon-q8b.dtb to the qcom DTS Makefile"
 makefile_hunk="$kernel_dir/dragon-q8b-dts-makefile.patch"
 : > "$makefile_hunk"
-dtb_line_needed=1
-dtc_flags_needed=1
-grep -Fq 'sc8280xp-radxa-dragon-q8b.dtb' "$makefile" && dtb_line_needed=0
-grep -Fq 'DTC_FLAGS_sc8280xp-radxa-dragon-q8b' "$makefile" && dtc_flags_needed=0
-if [[ "$dtb_line_needed" -eq 0 && "$dtc_flags_needed" -eq 0 ]]; then
-    echo "Makefile already lists sc8280xp-radxa-dragon-q8b.dtb and overlay symbols; skipping Makefile hunk"
+if grep -Fq 'DTC_FLAGS_sc8280xp-radxa-dragon-q8b' "$makefile"; then
+    echo "Makefile already builds the Q8B DTB with overlay symbols; skipping Makefile hunk"
 else
-    last_line=$(grep 'sc8280xp-.*\.dtb' "$makefile" | tail -n1 || true)
-    [[ -n "$last_line" ]] || die "no sc8280xp dtb line in Fedora qcom Makefile"
-    new_line=$(printf '%s\n' "$last_line" | sed 's/=.*/= sc8280xp-radxa-dragon-q8b.dtb/')
     orig=$(mktemp)
     tmp=$(mktemp)
     diffout=$(mktemp)
     cp "$makefile" "$orig"
-    awk -v insert="$new_line" -v add_dtb="$dtb_line_needed" -v add_flags="$dtc_flags_needed" '
+    awk '
         { lines[NR]=$0 }
-        /sc8280xp-.*\.dtb/ { last=NR }
+        /sc8280xp-radxa-dragon-q8b\.dtb/ { last=NR }
         END {
             if (!last) exit 1
             for (i = 1; i <= NR; i++) {
                 print lines[i]
-                if (i == last) {
-                    if (add_dtb == 1) print insert
-                    if (add_flags == 1) print "DTC_FLAGS_sc8280xp-radxa-dragon-q8b := -@"
-                }
+                if (i == last) print "DTC_FLAGS_sc8280xp-radxa-dragon-q8b := -@"
             }
         }
-    ' "$orig" > "$tmp" || die "could not insert Q8B dtb/DTC_FLAGS into Makefile"
+    ' "$orig" > "$tmp" || die "could not insert Q8B DTC_FLAGS into Makefile"
     diff_ec=0
     diff -u "$orig" "$tmp" > "$diffout" || diff_ec=$?
     [[ "$diff_ec" -eq 1 ]] || die "diff failed generating Makefile hunk (exit $diff_ec)"
@@ -218,11 +226,9 @@ while IFS=$'\t' read -r patch_name status _fedora_exact action; do
     cat "$patch_dir/$patch_name" >> "$combined_patch"
     printf '\n' >> "$combined_patch"
 done < "$output"
-cat "$dts_patch" >> "$combined_patch"
-printf '\n' >> "$combined_patch"
 if [[ -s "$makefile_hunk" ]]; then
     cat "$makefile_hunk" >> "$combined_patch"
     printf '\n' >> "$combined_patch"
 fi
 [[ -s "$combined_patch" ]] || die "combined kernel patch is empty"
-echo "Combined kernel patch (REQUIRED + DTS + Makefile hunk): $combined_patch"
+echo "Combined kernel patch (REQUIRED patches + DTC_FLAGS hunk): $combined_patch"

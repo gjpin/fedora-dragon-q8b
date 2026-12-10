@@ -1,54 +1,57 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Alex Elder <elder@riscstar.com>
-Date: Thu, 4 Jun 2026 20:00:18 -0500
+Date: Tue, 28 Apr 2026 17:15:48 +0100
 Subject: misc: tc956x_pci: add TC956x/QPS615 support
 
-The Toshiba TC956x is an Ethernet AVB/TSN bridge, and is
+The Toshiba TC956x is an Ethernet AVB/TSN bridge,  and is
 essentially a small and highly-specialized SoC.  It implements
 a number of internal functions, including a GPIO controller,
-registers that manage internal reset and clock control
-signals, a PCIe switch, an internal PCIe endpoint, and mapping
+control registers managing internal reset and clock control
+signals, a PCIe switch and internal endpoint, and mapping
 hardware that translates between PCIe and internal addressing.
 
 The internal PCIe endpoint implements two PCIe functions, each of
-which has an attached eMAC.  Two devices represent each of these:
-a PCIe function; and the eMAC.  The PCIe function driver serves
-as the primary driver, creating other associated devices using
-the auxiliary bus.
+which has an attached eMAC.  Each of these eMACs is represented as
+two separate devices:  a PCIe function; and the eMAC.  The PCIe
+function driver serves as the primary driver, creating other
+associated devices using the auxiliary bus.
 
 PCIe function 0 is responsible for managing common features on
 the TC956x chip.  It initializes a "chip" data structure that
 keeps track of common information, and makes that available via
 its platform_data pointer to its PCIe function 1 peer.  It also
-configures the address mapping hardware, and if a "gpio" devicetree
-sub-node is found, it creates an auxiliary device to represent the
-GPIO controller embedded in the TC956x.
+configures the address mapping hardware, and sets up an auxiliary
+device for the GPIO controller.
 
-For both PCIe function 0 and function 1, an "ethernet" devicetree
-sub-node indicates that the attached XGMAC Ethernet controller
-should be active.  In this case, an auxiliary device is created
-to represent that hardware.  A block of information is set up to
-be shared with the auxiliary device.  It provides the IRQ to be
-used by the MAC device, as well as a some memory-mapped I/O pointers
-and a few other bits of information about the chip.  This information
-is supplied via the auxiliary device's platform_data pointer.
+As probing concludes, an auxiliary device is created to represent
+the eMAC functionality attached to the PCIe function.  A block
+of information is set up to be shared with the auxiliary device.
+It provides the IRQ to be used by the MAC device, as well as a
+some memory-mapped I/O pointers and a few other bits of information
+about the chip.  This information is supplied via the auxiliary
+device's platform_data pointer.
 
 Co-developed-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Alex Elder <elder@riscstar.com>
+(cherry picked from commit 72a6820457f726ad55964fa7cb07025ccfa85271)
+[SuperKali: ported from radxa/kernel linux-7.0.11 and adapted to Linux 7.3,
+ unbind function 1 before function 0, keep MSIGEN enabled until the
+ XGMAC device is gone, drop the slot reference and fix max_register]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
  MAINTAINERS                        |   1 +
  drivers/misc/Kconfig               |  12 +
  drivers/misc/Makefile              |   1 +
- drivers/misc/tc956x_pci.c          | 741 ++++++++++
+ drivers/misc/tc956x_pci.c          | 707 ++++++++++
  include/soc/toshiba/tc956x-dwmac.h |  84 ++
- 5 files changed, 839 insertions(+)
+ 5 files changed, 805 insertions(+)
 
 diff --git a/MAINTAINERS b/MAINTAINERS
 index 111111111111..222222222222 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -27037,6 +27037,7 @@ M:	Alex Elder <elder@kernel.org>
+@@ -27689,6 +27689,7 @@ M:	Alex Elder <elder@kernel.org>
  M:	Daniel Thompson <danielt@kernel.org>
  S:	Maintained
  F:	Documentation/devicetree/bindings/net/toshiba,tc956x-dwmac.yaml
@@ -60,7 +63,7 @@ diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
 index 111111111111..222222222222 100644
 --- a/drivers/misc/Kconfig
 +++ b/drivers/misc/Kconfig
-@@ -644,6 +644,18 @@ config MCHP_LAN966X_PCI
+@@ -568,6 +568,18 @@ config MCHP_LAN966X_PCI
  	    - lan966x-miim (MDIO_MSCC_MIIM)
  	    - lan966x-switch (LAN966X_SWITCH)
  
@@ -83,17 +86,17 @@ diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
 index 111111111111..222222222222 100644
 --- a/drivers/misc/Makefile
 +++ b/drivers/misc/Makefile
-@@ -75,3 +75,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
- obj-y				+= keba/
+@@ -71,3 +71,4 @@ obj-y				+= keba/
  obj-y				+= amd-sbi/
  obj-$(CONFIG_MISC_RP1)		+= rp1/
+ obj-$(CONFIG_INTEL_SSEI)	+= issei/
 +obj-$(CONFIG_TOSHIBA_TC956X_PCI) += tc956x_pci.o
 diff --git a/drivers/misc/tc956x_pci.c b/drivers/misc/tc956x_pci.c
 new file mode 100644
 index 000000000000..111111111111
 --- /dev/null
 +++ b/drivers/misc/tc956x_pci.c
-@@ -0,0 +1,741 @@
+@@ -0,0 +1,707 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -264,7 +267,7 @@ index 000000000000..111111111111
 +	.reg_stride	= 4,
 +	.reg_base	= 0x1200,	/* Register GPIOI0 */
 +	.val_bits	= 32,
-+	.max_register	= 0x1214,	/* Register GPIOO1 */
++	.max_register	= 0x14,		/* Register GPIOO1 */
 +};
 +
 +static const struct regmap_config reset_clock_regmap_config = {
@@ -273,7 +276,7 @@ index 000000000000..111111111111
 +	.reg_stride	= 4,
 +	.reg_base	= 0x1000,	/* Register NCTLSTS */
 +	.val_bits	= 32,
-+	.max_register	= 0x1010,	/* Register NRSTCTRL1 */
++	.max_register	= 0x10,		/* Register NRSTCTRL1 */
 +};
 +
 +/* Common clock/reset register update function (also used for MACs) */
@@ -566,6 +569,11 @@ index 000000000000..111111111111
 +	chip_clock_disable(chip, CLOCK_MSIGEN);
 +}
 +
++static void chip_msigen_disable_action(void *data)
++{
++	chip_msigen_disable(data);
++}
++
 +static void chip_init_state(struct tc956x_chip *chip)
 +{
 +	/* The only IP block we currently use is MSIGEN */
@@ -585,13 +593,6 @@ index 000000000000..111111111111
 +	chip_msigen_disable(chip);
 +}
 +
-+static void chip_link_del(void *data)
-+{
-+	struct device_link *link = data;
-+
-+	device_link_del(link);
-+}
-+
 +/*
 + * Function 0 will allocate the chip structure that is shared by both
 + * functions.  Once it has allocated the structure it assigns it as
@@ -608,7 +609,6 @@ index 000000000000..111111111111
 +	struct tc956x_chip *chip;
 +	struct device_link *link;
 +	struct pci_dev *slot0;
-+	int ret;
 +
 +	/* Function 0 just allocates the chip structure */
 +	if (!PCI_FUNC(devfn)) {
@@ -633,27 +633,19 @@ index 000000000000..111111111111
 +	/* If function 0 hasn't set up the chip yet, try again later */
 +	chip = dev_get_platdata(&slot0->dev);
 +	if (!chip) {
-+		ret = -EPROBE_DEFER;
-+		goto err_put_slot;
++		chip = ERR_PTR(-EPROBE_DEFER);
++		goto out_put_slot;
 +	}
 +
-+	/* Mark function 1's device as dependent on function 0 */
-+	link = device_link_add(dev, &slot0->dev, DL_FLAG_STATELESS);
-+	if (!link) {
-+		ret = -ENODEV;
-+		goto err_put_slot;
-+	}
++	/* Function 1 is unbound before function 0 */
++	link = device_link_add(dev, &slot0->dev, DL_FLAG_AUTOREMOVE_CONSUMER);
++	if (!link)
++		chip = ERR_PTR(-ENODEV);
 +
-+	ret = devm_add_action_or_reset(dev, chip_link_del, link);
-+	if (ret)
-+		goto err_put_slot;
-+
-+	return chip;
-+
-+err_put_slot:
++out_put_slot:
 +	pci_dev_put(slot0);
 +
-+	return ERR_PTR(ret);
++	return chip;
 +}
 +
 +static int chip_init(struct tc956x_chip *chip, struct pci_dev *pdev)
@@ -692,26 +684,9 @@ index 000000000000..111111111111
 +	chip_tamap_config(chip);
 +	chip_msigen_enable(chip);
 +
-+	return 0;
-+}
-+
-+static void pcim_free_irq_vectors(void *data)
-+{
-+	struct pci_dev *pdev = data;
-+
-+	pci_free_irq_vectors(pdev);
-+}
-+
-+static int pcim_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs,
-+				  unsigned int max_vecs, unsigned int flags)
-+{
-+	int ret;
-+
-+	ret = pci_alloc_irq_vectors(pdev, min_vecs, max_vecs, flags);
-+	if (ret)
-+		return ret;
-+
-+	return devm_add_action_or_reset(&pdev->dev, pcim_free_irq_vectors, pdev);
++	/* Registered before the XGMAC devices, so it runs after their removal */
++	return devm_add_action_or_reset(chip->dev, chip_msigen_disable_action,
++					chip);
 +}
 +
 +static int
@@ -738,7 +713,7 @@ index 000000000000..111111111111
 +		return dev_err_probe(dev, PTR_ERR(chip), "failed to get chip\n");
 +
 +	/* We called pcim_enable_device() so this will be freed automatically */
-+	ret = pcim_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
++	ret = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
 +	if (ret < 1)
 +		return dev_err_probe(dev, ret ? : -EIO,
 +				     "failed to allocate IRQ vectors\n");
@@ -762,16 +737,10 @@ index 000000000000..111111111111
 +	return 0;
 +}
 +
++/* MSIGEN, IRQ vectors and bus mastering are released by devres */
 +static void tc956x_function_remove(struct pci_dev *pdev)
 +{
-+	struct tc956x_chip *chip = dev_get_platdata(&pdev->dev);
-+
-+	if (&pdev->dev == chip->dev)
-+		chip_msigen_disable(chip);
-+
-+	pci_free_irq_vectors(pdev);
-+
-+	pci_clear_master(pdev);
++	pdev->dev.platform_data = NULL;
 +}
 +
 +static const struct pci_device_id tc956x_function_id_table[] = {

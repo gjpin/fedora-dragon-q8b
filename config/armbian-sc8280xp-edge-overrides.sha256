@@ -1,0 +1,10 @@
+# Reviewed rebases of Armbian sc8280xp-edge patches onto Fedora's kernel.
+# Format: <sha256 of the upstream Armbian patch it replaces>  <patch name>
+# prepare-kernel-source.sh substitutes config/armbian-sc8280xp-edge-overrides/<name>
+# only while the vendored upstream patch still has this exact checksum; when
+# Armbian changes the patch the override is ignored and the patch is
+# re-classified (and blocked for review if it still does not apply).
+#
+# 0023: Fedora 7.3.8 carries the stmmac XDP-metadata change in stmmac_rx, so
+# one hunk's leading context differs. Same +/- lines as upstream.
+524a3c99346e964a11fa188ad6afab6c1f8480968ac5b67f11061e9bae5c6e56  0023-net-stmmac-dma-create-a-separate-dma_device-pointer.patch

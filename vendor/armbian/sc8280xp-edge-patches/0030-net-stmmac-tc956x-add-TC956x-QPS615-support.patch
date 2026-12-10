@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Daniel Thompson <daniel@riscstar.com>
-Date: Thu, 4 Jun 2026 20:00:20 -0500
+Date: Tue, 28 Apr 2026 17:13:48 +0100
 Subject: net: stmmac: tc956x: add TC956x/QPS615 support
 
 Toshiba TC956x is an Ethernet AVB/TSN bridge and is essentially a
@@ -18,19 +18,24 @@ Add a driver for the eMAC/MSIGEN combination.
 Co-developed-by: Alex Elder <elder@riscstar.com>
 Signed-off-by: Alex Elder <elder@riscstar.com>
 Signed-off-by: Daniel Thompson <daniel@riscstar.com>
+(cherry picked from commit 42b3927f9395ce85f97bb9b912f3840f5fa5b8aa)
+[SuperKali: ported from radxa/kernel linux-7.0.11 with its fix_mac_speed()
+ signature fix 338b4e77eb42 squashed in, unwind a partial resource setup
+ and zero the irq domain info]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
  MAINTAINERS                                        |   2 +
  drivers/net/ethernet/stmicro/stmmac/Kconfig        |  14 +
- drivers/net/ethernet/stmicro/stmmac/Makefile       |   2 +
- drivers/net/ethernet/stmicro/stmmac/dwmac-tc956x.c | 818 ++++++++++
- 4 files changed, 836 insertions(+)
+ drivers/net/ethernet/stmicro/stmmac/Makefile       |   1 +
+ drivers/net/ethernet/stmicro/stmmac/dwmac-tc956x.c | 820 ++++++++++
+ 4 files changed, 837 insertions(+)
 
 diff --git a/MAINTAINERS b/MAINTAINERS
 index 111111111111..222222222222 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -27039,6 +27039,8 @@ S:	Maintained
- F:	Documentation/devicetree/bindings/net/toshiba,tc956x-dwmac.yaml
+@@ -27691,6 +27691,8 @@ S:	Maintained
+ F:	Documentation/devicetree/bindings/net/toshiba,tc9564-dwmac.yaml
  F:	drivers/gpio/gpio-tc956x.c
  F:	drivers/misc/tc956x_pci.c
 +F:	drivers/net/ethernet/stmicro/stmmac/dwmac-tc956x.c
@@ -67,11 +72,10 @@ diff --git a/drivers/net/ethernet/stmicro/stmmac/Makefile b/drivers/net/ethernet
 index 111111111111..222222222222 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/Makefile
 +++ b/drivers/net/ethernet/stmicro/stmmac/Makefile
-@@ -51,4 +51,6 @@ obj-$(CONFIG_STMMAC_PCI)	+= stmmac-pci.o
+@@ -51,4 +51,5 @@ obj-$(CONFIG_STMMAC_PCI)	+= stmmac-pci.o
  obj-$(CONFIG_DWMAC_INTEL)	+= dwmac-intel.o
  obj-$(CONFIG_DWMAC_LOONGSON)	+= dwmac-loongson.o
  obj-$(CONFIG_DWMAC_MOTORCOMM)	+= dwmac-motorcomm.o
-+obj-$(CONFIG_TC956X_PCI)	+= tc956x-pci.o
 +obj-$(CONFIG_DWMAC_TC956X)	+= dwmac-tc956x.o
  stmmac-pci-objs:= stmmac_pci.o
 diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-tc956x.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-tc956x.c
@@ -79,7 +83,7 @@ new file mode 100644
 index 000000000000..111111111111
 --- /dev/null
 +++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-tc956x.c
-@@ -0,0 +1,818 @@
+@@ -0,0 +1,820 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -300,8 +304,8 @@ index 000000000000..111111111111
 +static struct irq_domain *
 +tc956x_msigen_irq_domain_instantiate(struct tc956x_data *td)
 +{
-+	struct irq_domain_chip_generic_info dgc_info;
-+	struct irq_domain_info info;
++	struct irq_domain_chip_generic_info dgc_info = {};
++	struct irq_domain_info info = {};
 +
 +	dgc_info.name = devm_kasprintf(td->dev, GFP_KERNEL, "tc956x-msigen-%d",
 +				       td->auxbus_data->mac_id);
@@ -759,10 +763,21 @@ index 000000000000..111111111111
 +	return 0;
 +}
 +
-+/*
-+ * The domain was created with IRQ_DOMAIN_FLAG_DESTROY_GC, so any mapped IRQs
-+ * will be disposed when the domain is removed (when the device is destroyed).
-+ */
++static void tc956x_stmmac_resources_exit(struct tc956x_data *td)
++{
++	struct stmmac_resources *res = &td->res;
++	u32 i;
++
++	for (i = 0; i < td->plat->rx_queues_to_use; i++)
++		irq_dispose_mapping(res->rx_irq[i]);
++
++	for (i = 0; i < td->plat->tx_queues_to_use; i++)
++		irq_dispose_mapping(res->tx_irq[i]);
++
++	irq_dispose_mapping(res->irq);
++}
++
++/* Mappings must be disposed of before the devm-managed domain is removed */
 +static int tc956x_stmmac_resources_init(struct tc956x_data *td)
 +{
 +	struct irq_domain *irq_domain = td->irq_domain;
@@ -776,32 +791,23 @@ index 000000000000..111111111111
 +	for (i = 0; i < td->plat->tx_queues_to_use; i++) {
 +		res->tx_irq[i] = irq_create_mapping(irq_domain, HWIRQ_TX0 + i);
 +		if (!res->tx_irq[i])
-+			return -EINVAL;
++			goto err_dispose;
 +	}
 +
 +	for (i = 0; i < td->plat->rx_queues_to_use; i++) {
 +		res->rx_irq[i] = irq_create_mapping(irq_domain, HWIRQ_RX0 + i);
 +		if (!res->rx_irq[i])
-+			return -EINVAL;
++			goto err_dispose;
 +	}
 +
 +	res->addr = td->auxbus_data->emac;
 +
 +	return 0;
-+}
 +
-+static void tc956x_stmmac_resources_exit(struct tc956x_data *td)
-+{
-+	struct stmmac_resources *res = &td->res;
-+	u32 i;
++err_dispose:
++	tc956x_stmmac_resources_exit(td);
 +
-+	for (i = 0; i < td->plat->rx_queues_to_use; i++)
-+		irq_dispose_mapping(res->rx_irq[i]);
-+
-+	for (i = 0; i < td->plat->tx_queues_to_use; i++)
-+		irq_dispose_mapping(res->tx_irq[i]);
-+
-+	irq_dispose_mapping(res->irq);
++	return -EINVAL;
 +}
 +
 +static int tc956x_dwmac_probe(struct auxiliary_device *adev,

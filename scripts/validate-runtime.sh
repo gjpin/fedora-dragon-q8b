@@ -15,10 +15,11 @@ check() {
 
 check_q8b_compatible() {
     [[ -r /proc/device-tree/compatible ]] || return 1
-    tr '\0' '\n' < /proc/device-tree/compatible | grep -Fxq 'radxa,dragon-q8b'
+    grep -Fxq 'radxa,dragon-q8b' <<<"$(tr '\0' '\n' < /proc/device-tree/compatible)"
 }
 check_package() { rpm -q "$1" >/dev/null 2>&1; }
-check_firmware() { test -e "$1"; }
+# Fedora qcom-firmware ships .xz; the kernel loader tries both names.
+check_firmware() { test -e "$1" || test -e "$1.xz"; }
 check_dtb() {
     local version=$1
     test -e "/usr/lib/modules/$version/dtb/qcom/sc8280xp-radxa-dragon-q8b.dtb" || \
@@ -43,10 +44,54 @@ check_adsp_running() {
     return 1
 }
 
+check_running_q8b_kernel() {
+    [[ "$(uname -r)" == *dragonq8b* ]] || {
+        printf 'running kernel %s is not a Dragon Q8B kernel\n' "$(uname -r)" >&2
+        return 1
+    }
+}
+# Both onboard ports are TC956x (QPS615) functions driven by dwmac-tc956x.
+check_tc956x_ethernet() {
+    local iface driver count=0
+    for iface in /sys/class/net/*; do
+        driver=$(readlink -f "$iface/device/driver" 2>/dev/null || true)
+        [[ "${driver##*/}" == *tc956x* ]] && count=$((count + 1))
+    done
+    [[ "$count" -ge 2 ]] || {
+        printf 'found %s TC956x Ethernet interfaces, expected 2\n' "$count" >&2
+        return 1
+    }
+}
+# alsa-lib needs ucm2/conf.d/sc8280xp/<sound card long name>.conf.
+check_ucm_profile() {
+    local long_name
+    [[ -x /usr/libexec/dragon-q8b-ucm-link ]] || return 1
+    long_name=$(/usr/libexec/dragon-q8b-ucm-link --print 2>/dev/null || true)
+    [[ -n "$long_name" ]] || {
+        printf 'the SC8280XP-Radxa-Dragon-Q8B sound card is not registered\n' >&2
+        return 1
+    }
+    [[ -e "/usr/share/alsa/ucm2/conf.d/sc8280xp/$long_name.conf" ]] || {
+        printf 'no UCM profile for sound card long name "%s"\n' "$long_name" >&2
+        return 1
+    }
+}
+check_cmdline_token() {
+    local token
+    while IFS= read -r token; do
+        [[ " $(cat /proc/cmdline) " == *" $token "* ]] || {
+            printf 'kernel command line lacks %s\n' "$token" >&2
+            return 1
+        }
+    done < <(awk 'NF && $1 !~ /^#/ {print $1}' /usr/lib/dragon-q8b/cmdline.tokens 2>/dev/null)
+}
+
 check 'device tree identifies Radxa Dragon Q8B' check_q8b_compatible
+check 'running kernel is a Dragon Q8B kernel' check_running_q8b_kernel
+check 'board kernel command-line tokens are active' check_cmdline_token
 for package in qrtr tqftpserv bluez alsa-ucm qcom-firmware pd-mapper dragon-q8b-support \
     dragon-q8b-kernel dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays \
-    dragon-q8b-alsa-ucm fastrpc dragon-q8b-fastrpc; do
+    dragon-q8b-alsa-ucm fastrpc fastrpc-services dragon-q8b-fastrpc; do
     check "RPM $package is installed" check_package "$package"
 done
 if command -v rpm >/dev/null 2>&1 && rpm -q dragon-q8b-qnn >/dev/null 2>&1; then
@@ -57,7 +102,7 @@ if command -v rpm >/dev/null 2>&1; then
     while IFS= read -r version; do
         [[ -n "$version" ]] || continue
         check "Q8B DTB installed for kernel $version" check_dtb "$version"
-    done < <(rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' 'kernel-core*dragonq8b*' 2>/dev/null | awk '$1 == "kernel-core" {print $2}' || true)
+    done < <(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | grep -F dragonq8b || true)
 fi
 
 for firmware in \
@@ -78,9 +123,13 @@ fi
 if command -v aplay >/dev/null 2>&1; then
     check 'ALSA card is visible' aplay -l
 fi
+check 'ALSA UCM profile matches the sound card long name' check_ucm_profile
+check 'both TC956x Ethernet ports have a network interface' check_tc956x_ethernet
 
 if command -v journalctl >/dev/null 2>&1; then
-    if journalctl -k -b --no-pager | grep -Eiq 'firmware: failed to load|Direct firmware load failed'; then
+    # Here-string, not a pipe: with pipefail, grep -q closing the pipe at the
+    # first match would make journalctl fail and hide the very lines sought.
+    if grep -Eiq 'firmware: failed to load|Direct firmware load failed' <<<"$(journalctl -k -b --no-pager)"; then
         printf 'FAIL: kernel log contains firmware load failures\n' >&2
         failures=$((failures + 1))
     else

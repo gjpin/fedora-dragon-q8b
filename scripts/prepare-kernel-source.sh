@@ -8,9 +8,12 @@ Usage: prepare-kernel-source.sh --output DIR [--release N]
 Prepare a Fedora kernel dist-git checkout for a Dragon Q8B build.
 Checks out the commit pinned by FEDORA_KERNEL_COMMIT in config/dragon-q8b.env.
 The output directory contains a Fedora kernel source tree with the pinned
-SC8280XP/Q8B patch series copied aside, kernel-local from config/kernel-local,
-and a separate DTS patch. The combined COPR patch is written later by
-check-patch-redundancy.sh from REQUIRED patches plus that DTS patch.
+Armbian SC8280XP/Q8B patch series (which includes the Q8B board DTS) copied
+aside and kernel-local from config/kernel-local. The combined COPR patch is
+written later by check-patch-redundancy.sh from the REQUIRED patches.
+
+Exit status 75 means the Fedora dist-git fetch failed (network or
+infrastructure), as opposed to a problem with the pinned inputs.
 EOF
 }
 
@@ -19,7 +22,6 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 source "$repo_root/config/dragon-q8b.env"
 
 ARMBIAN_REF=${ARMBIAN_REF_OVERRIDE:-$ARMBIAN_REF}
-RADXA_KERNEL_REF=${RADXA_KERNEL_REF_OVERRIDE:-$RADXA_KERNEL_REF}
 RADXA_FIRMWARE_REF=${RADXA_FIRMWARE_REF_OVERRIDE:-$RADXA_FIRMWARE_REF}
 FEDORA_KERNEL_COMMIT=${FEDORA_KERNEL_COMMIT_OVERRIDE:-${FEDORA_KERNEL_COMMIT:-}}
 FEDORA_KERNEL_VERSION=${FEDORA_KERNEL_VERSION_OVERRIDE:-${FEDORA_KERNEL_VERSION:-}}
@@ -37,7 +39,7 @@ KERNEL_BUILD_ID=${KERNEL_BUILD_ID_OVERRIDE:-$default_build_id}
 }
 
 output=
-release=${FEDORA_RELEASE:-44}
+release=${FEDORA_RELEASE:-45}
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --output) output=${2:?missing output directory}; shift 2 ;;
@@ -56,14 +58,8 @@ for command in git awk sed grep patch cp find mkdir sha256sum; do
     }
 done
 
-radxa_dts_file="$repo_root/vendor/radxa/kernel/sc8280xp-radxa-dragon-q8b.dts"
 kernel_local_file="$repo_root/config/kernel-local"
 armbian_patch_dir="$repo_root/vendor/armbian/sc8280xp-edge-patches"
-armbian_dts_patch=0005-arm64-dts-sc8280xp-add-radxa-dragon-q8b.patch
-[[ -r "$radxa_dts_file" ]] || {
-    echo "missing vendored Radxa Q8B DTS: $radxa_dts_file" >&2
-    exit 1
-}
 [[ -r "$kernel_local_file" ]] || {
     echo "missing kernel-local fragment: $kernel_local_file" >&2
     exit 1
@@ -72,25 +68,12 @@ armbian_dts_patch=0005-arm64-dts-sc8280xp-add-radxa-dragon-q8b.patch
     echo "missing vendored Armbian patch directory: $armbian_patch_dir" >&2
     exit 1
 }
-if grep -Fxq "$armbian_dts_patch" "$repo_root/config/armbian-sc8280xp-edge-patches.list" || \
-        [[ -e "$armbian_patch_dir/$armbian_dts_patch" ]]; then
-    echo "the Q8B DTS must come only from Radxa; remove the Armbian DTS patch" >&2
-    exit 1
-fi
-
-radxa_dts=$(<"$radxa_dts_file")
-for marker in \
-    'compatible = "radxa,dragon-q8b", "qcom,sc8280xp"' \
-    'qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn' \
-    'qcom/vpu/vpu20_p4_gen2_s6.mbn' \
-    'QPS615' \
-    'qcom,wcd9385-codec' \
-    'qcom,no-battery'; do
-    grep -Fq "$marker" <<<"$radxa_dts" || {
-        echo "Radxa Q8B DTS is missing expected marker: $marker" >&2
-        exit 1
-    }
-done
+# The Q8B board DTS comes from the Armbian queue itself; without the patch
+# that creates it the kernel would have no Q8B DTB.
+bash "$repo_root/scripts/check-armbian-queue.sh" \
+    --patch-dir "$armbian_patch_dir" \
+    --patch-list "$repo_root/config/armbian-sc8280xp-edge-patches.list" \
+    --require-q8b-dts
 
 sha256_file() {
     if command -v sha256sum >/dev/null 2>&1; then
@@ -123,8 +106,20 @@ echo "Fetching Fedora kernel dist-git ${fedora_branch} at ${FEDORA_KERNEL_COMMIT
 mkdir -p "$kernel_dir"
 git -C "$kernel_dir" init --quiet
 git -C "$kernel_dir" remote add origin "$fedora_repo"
-git -C "$kernel_dir" fetch --depth=1 origin "$FEDORA_KERNEL_COMMIT" || \
-    git -C "$kernel_dir" fetch origin "$FEDORA_KERNEL_COMMIT"
+fetched=0
+for attempt in 1 2 3 4; do
+    if git -C "$kernel_dir" fetch --depth=1 origin "$FEDORA_KERNEL_COMMIT" || \
+            git -C "$kernel_dir" fetch origin "$FEDORA_KERNEL_COMMIT"; then
+        fetched=1
+        break
+    fi
+    echo "Fedora dist-git fetch failed (attempt $attempt/4)" >&2
+    sleep $((attempt * 15))
+done
+[[ "$fetched" -eq 1 ]] || {
+    echo "could not fetch Fedora kernel dist-git; treating as an infrastructure failure" >&2
+    exit 75
+}
 git -C "$kernel_dir" checkout --quiet --detach FETCH_HEAD
 fedora_commit=$(git -C "$kernel_dir" rev-parse HEAD)
 [[ "$fedora_commit" == "$FEDORA_KERNEL_COMMIT" ]] || {
@@ -142,6 +137,8 @@ if [[ -n "$FEDORA_KERNEL_VERSION" && "$fedora_kernel_version" != "$FEDORA_KERNEL
     exit 1
 fi
 
+override_dir="$repo_root/config/armbian-sc8280xp-edge-overrides"
+override_manifest="$repo_root/config/armbian-sc8280xp-edge-overrides.sha256"
 manifest="$repo_root/config/armbian-sc8280xp-edge-patches.sha256"
 manifest_for_build="$output/armbian-sc8280xp-edge-patches.sha256"
 cp "$manifest" "$manifest_for_build"
@@ -178,31 +175,24 @@ while IFS= read -r patch_name; do
             > "$manifest_for_build.tmp"
         mv "$manifest_for_build.tmp" "$manifest_for_build"
     fi
+    # Reviewed rebase onto Fedora's tree, valid only for this exact upstream file.
+    if [[ -r "$override_dir/$patch_name" && -r "$override_manifest" ]]; then
+        rebases=$(awk -v name="$patch_name" '$1 !~ /^#/ && $2 == name {print $1}' "$override_manifest")
+        if [[ "$rebases" == "$actual" ]]; then
+            echo "Using reviewed Fedora rebase of ${patch_name}"
+            cp "$override_dir/$patch_name" "$destination"
+        else
+            echo "warning: ignoring stale override for ${patch_name} (upstream changed)" >&2
+        fi
+    fi
 done < "$list"
-
-# Separate DTS patch: new-file insert of the Radxa board DTS only. The Fedora
-# qcom Makefile hunk is generated later from the actual post-%prep Makefile
-# in check-patch-redundancy.sh so it is not frozen to a line number.
-dts_lines=$(awk 'END {print NR}' "$radxa_dts_file")
-dts_patch="$kernel_dir/dragon-q8b-dts.patch"
-{
-cat <<EOF
-diff --git a/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts b/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts
-new file mode 100644
---- /dev/null
-+++ b/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts
-@@ -0,0 +1,${dts_lines} @@
-EOF
-sed 's/^/+/' "$radxa_dts_file"
-printf '\n'
-} > "$dts_patch"
 
 cp "$kernel_local_file" "$kernel_dir/kernel-local"
 
 spec="$kernel_dir/kernel.spec"
 grep -q '^Patch3003: dragon-q8b-kernel.patch$' "$spec" || \
     sed -i '/^Patch999999: linux-kernel-test.patch$/i Patch3003: dragon-q8b-kernel.patch' "$spec"
-# Combined patch is non-empty (REQUIRED + DTS). Use ApplyPatch so Fedora does
+# Combined patch is non-empty (REQUIRED patches). Use ApplyPatch so Fedora does
 # not skip it; ApplyOptionalPatch is only for empty files.
 if grep -q '^ApplyOptionalPatch dragon-q8b-kernel.patch$' "$spec"; then
     sed -i 's/^ApplyOptionalPatch dragon-q8b-kernel.patch$/ApplyPatch dragon-q8b-kernel.patch/' "$spec"
@@ -223,17 +213,13 @@ FEDORA_RELEASE=$release
 FEDORA_KERNEL_BRANCH=$fedora_branch
 FEDORA_KERNEL_COMMIT=$fedora_commit
 FEDORA_KERNEL_VERSION=$fedora_kernel_version
-RADXA_KERNEL_REF=$RADXA_KERNEL_REF
-RADXA_KERNEL_DTS_SHA256=$(sha256_file "$radxa_dts_file")
 RADXA_FIRMWARE_REF=$RADXA_FIRMWARE_REF
 ARMBIAN_REF=$ARMBIAN_REF
 KERNEL_BUILD_ID=$KERNEL_BUILD_ID
 PATCH_MANIFEST=$manifest_for_build
-DTS_PATCH=$dts_patch
 EOF
 
 echo "Prepared Fedora kernel source: $kernel_dir"
 echo "Fedora commit: $fedora_commit"
-echo "DTS patch: $dts_patch"
 echo "Patch manifest: $manifest"
-echo "Run check-patch-redundancy.sh to write dragon-q8b-kernel.patch (REQUIRED + DTS + Makefile hunk)."
+echo "Run check-patch-redundancy.sh to write dragon-q8b-kernel.patch (REQUIRED patches + DTC_FLAGS hunk)."

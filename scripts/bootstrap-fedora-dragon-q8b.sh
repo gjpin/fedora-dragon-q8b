@@ -13,10 +13,16 @@ Options:
   --skip-dracut              Skip full initramfs regeneration (recommended for test VMs)
   --allow-unsigned-secure-boot
                              Continue when Secure Boot is enabled
+  --trial-boot               Keep the current default boot entry and boot the
+                             Dragon Q8B kernel only once, on the next reboot
+                             (grub2-reboot). If it does not come up, a power
+                             cycle returns to the kernel that works today.
   -h, --help                Show this help
 
 The script never flashes SPI/UEFI firmware, removes old kernels, upgrades the
-whole system, or reboots automatically.
+whole system, or reboots automatically. Without --trial-boot the Dragon Q8B
+kernel becomes the default boot entry, as any newly installed Fedora kernel
+does; the kernels already installed stay in the boot menu.
 EOF
 }
 
@@ -27,6 +33,7 @@ source "$repo_root/config/dragon-q8b.env"
 force=0
 skip_dracut=0
 allow_unsigned_secure_boot=0
+trial_boot=0
 copr_owner=${COPR_OWNER:-}
 copr_project=${COPR_PROJECT:-dragon-q8b}
 
@@ -42,6 +49,7 @@ while [[ $# -gt 0 ]]; do
         --force) force=1; shift ;;
         --skip-dracut) skip_dracut=1; shift ;;
         --allow-unsigned-secure-boot) allow_unsigned_secure_boot=1; shift ;;
+        --trial-boot) trial_boot=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -68,16 +76,24 @@ if [[ "$compatible" != *"${Q8B_COMPATIBLE:-radxa,dragon-q8b}"* && $force -eq 0 ]
 fi
 
 fedora_release=$(rpm -E '%{fedora}' 2>/dev/null || true)
-expected_release=${FEDORA_RELEASE:-44}
+expected_release=${FEDORA_RELEASE:-45}
 if [[ "$expected_release" != auto && -n "$fedora_release" && "$fedora_release" != "$expected_release" && $force -eq 0 ]]; then
     die "this repository is configured for Fedora $expected_release, detected Fedora $fedora_release"
 fi
 
-if [[ -r /sys/firmware/efi/mok_variables/SecureBoot ]]; then
-    secure_boot=$(od -An -tu1 /sys/firmware/efi/mok_variables/SecureBoot | awk '{print $1}')
-    if [[ "$secure_boot" == 1 && $allow_unsigned_secure_boot -eq 0 ]]; then
-        die "Secure Boot is enabled; configure and enroll a kernel signing key before installing the unsigned COPR kernel"
+# UEFI SecureBoot variable (EFI_GLOBAL_VARIABLE GUID): 4 attribute bytes, then
+# the 1-byte state. /sys/firmware/efi/mok_variables only holds shim's MOK
+# tables, never this variable, so it cannot be used for the check.
+secure_boot_enabled() {
+    local var=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
+    if command -v mokutil >/dev/null 2>&1; then
+        grep -qi 'SecureBoot enabled' <<<"$(mokutil --sb-state 2>/dev/null)" && return 0
     fi
+    [[ -r "$var" ]] || return 1
+    [[ "$(od -An -tu1 -j4 -N1 "$var" | tr -d '[:space:]')" == 1 ]]
+}
+if secure_boot_enabled && [[ $allow_unsigned_secure_boot -eq 0 ]]; then
+    die "Secure Boot is enabled; configure and enroll a kernel signing key before installing the unsigned COPR kernel"
 fi
 
 [[ -n "$copr_owner" ]] || die "set COPR_OWNER or pass --copr OWNER/PROJECT"
@@ -102,6 +118,17 @@ packages=(
     qcom-firmware
     dragon-q8b-support
 )
+
+# Default boot entry before the Q8B kernel is installed (for --trial-boot).
+previous_default=
+if command -v grubby >/dev/null 2>&1; then
+    previous_default=$(grubby --default-kernel 2>/dev/null || true)
+fi
+if [[ $trial_boot -eq 1 ]]; then
+    command -v grub2-reboot >/dev/null 2>&1 || die "--trial-boot needs grub2-reboot (grub2-tools-minimal)"
+    [[ "$previous_default" == /* && -f "$previous_default" ]] || \
+        die "--trial-boot could not determine the current default kernel (grubby --default-kernel)"
+fi
 
 echo "Installing Fedora and Dragon Q8B packages"
 dnf_opts=(
@@ -174,6 +201,38 @@ if [[ $skip_dracut -eq 0 ]] && command -v dracut >/dev/null 2>&1; then
     fi
 fi
 
+q8b_dtb_relpath=${Q8B_DTB:-qcom/sc8280xp-radxa-dragon-q8b.dtb}
+# Newest installed kernel that ships the Q8B DTB.
+newest_q8b_kernel() {
+    local version newest=
+    while IFS= read -r version; do
+        [[ -n "$version" && -f "/boot/vmlinuz-$version" ]] || continue
+        [[ -f "/usr/lib/modules/$version/dtb/$q8b_dtb_relpath" ]] && newest=$version
+    done < <(find /usr/lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort -V)
+    [[ -n "$newest" ]] && printf '%s\n' "$newest"
+}
+q8b_version=$(newest_q8b_kernel || true)
+
+trial_armed=0
+if [[ $trial_boot -eq 1 && -n "$q8b_version" ]]; then
+    if [[ "$previous_default" == "/boot/vmlinuz-$q8b_version" ]]; then
+        warn "the Dragon Q8B kernel was already the default boot entry; --trial-boot changes nothing"
+    else
+        entry_id=
+        for entry in /boot/loader/entries/*-"$q8b_version".conf; do
+            [[ -f "$entry" ]] || continue
+            entry_id=$(basename "$entry" .conf)
+            break
+        done
+        if [[ -n "$entry_id" ]] && grubby --set-default "$previous_default" >/dev/null && \
+                grub2-reboot "$entry_id"; then
+            trial_armed=1
+        else
+            warn "could not arm a one-time boot of $q8b_version; check 'grubby --default-kernel' before rebooting"
+        fi
+    fi
+fi
+
 echo
 echo "Installed package versions:"
 rpm -q "${packages[@]}"
@@ -182,15 +241,35 @@ echo "Q8B postflight:"
 printf '  architecture: %s\n' "$machine_arch"
 printf '  compatible: %s\n' "${compatible:-unavailable}"
 printf '  running kernel: %s\n' "$(uname -r)"
-printf '  custom kernels: %s\n' "$(rpm -qa 'kernel-core*dragonq8b*' | LC_ALL=C sort | tr '\n' ' ')"
+printf '  custom kernels: %s\n' "$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | \
+    grep -F dragonq8b | LC_ALL=C sort | tr '\n' ' ' || true)"
+default_now=
+if command -v grubby >/dev/null 2>&1; then
+    default_now=$(grubby --default-kernel 2>/dev/null || true)
+fi
+printf '  default boot entry: %s\n' "${default_now:-unknown}"
 
 if [[ -e /proc/device-tree/compatible && "$compatible" == *"${Q8B_COMPATIBLE:-radxa,dragon-q8b}"* ]]; then
     command -v lspci >/dev/null 2>&1 && lspci -nn || true
     command -v aplay >/dev/null 2>&1 && aplay -l || true
 fi
 
-if [[ "$(uname -r)" != *dragonq8b* ]]; then
-    echo
-    echo "The custom kernel is installed but not running. Reboot and select the Dragon Q8B kernel from the boot menu."
+echo
+if [[ -z "$q8b_version" ]]; then
+    echo "No kernel with the Dragon Q8B device tree is installed; check the package installation above."
+elif [[ "$(uname -r)" == "$q8b_version" ]]; then
+    echo "The Dragon Q8B kernel $q8b_version is running."
+elif [[ $trial_armed -eq 1 ]]; then
+    echo "The next boot, and only that one, uses the Dragon Q8B kernel $q8b_version."
+    echo "The default boot entry is still $previous_default."
+    echo "  If the board comes up, make the Q8B kernel the default:"
+    echo "    sudo grubby --set-default /boot/vmlinuz-$q8b_version"
+    echo "  If it does not, power-cycle the board; it boots the default entry again."
+elif [[ "$default_now" == "/boot/vmlinuz-$q8b_version" ]]; then
+    echo "The Dragon Q8B kernel $q8b_version is installed and is the default boot entry. Reboot to use it."
+    echo "The previously installed kernels stay in the boot menu as fallback entries."
+else
+    echo "The Dragon Q8B kernel $q8b_version is installed but is not the default boot entry (${default_now:-unknown})."
+    echo "Select it in the boot menu, or run: sudo grubby --set-default /boot/vmlinuz-$q8b_version"
 fi
 echo "Bootstrap completed without flashing firmware or removing rollback kernels."

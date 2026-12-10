@@ -18,6 +18,8 @@ case logic for SGMII into the parent function.
 
 Signed-off-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Alex Elder <elder@riscstar.com>
+[SuperKali: backported to sc8280xp edge]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
  drivers/net/pcs/pcs-xpcs.c | 52 +++++-----
  1 file changed, 28 insertions(+), 24 deletions(-)

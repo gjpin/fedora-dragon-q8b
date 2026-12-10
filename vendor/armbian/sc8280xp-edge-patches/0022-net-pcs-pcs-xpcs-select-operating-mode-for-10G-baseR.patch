@@ -1,34 +1,32 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Daniel Thompson <daniel@riscstar.com>
-Date: Thu, 4 Jun 2026 20:00:12 -0500
+Date: Thu, 26 Feb 2026 15:34:29 +0000
 Subject: net: pcs: pcs-xpcs: select operating mode for 10G-baseR capable PCS
 
 Currently the XPCS found on Toshiba TC9564 (a.k.a. Qualcomm QPS615)
-is unable to operate at 2500base-X and slower with a PHY connected
+is unable to operate at 1000base-X and slower with a PHY connected
 using SGMII/2500base-X (in our case a Qualcomm QCA8081).
 
-The problem arises because this XPCS supports 10Gbase-R. That means that
+The problem arises when the XPCS supports 10Gbase-R. That means that
 the reset value of SR_XS_PCS_CTRL2:PCS_TYPE_SEL (0) is valid and this
 suppresses the modal switching based on bit 13 of SR_PMA_CTRL1 or
 SR_XS_PCS_CTRL1.
 
-A fix for this behaviour is already implemented by
-txgbe_xpcs_switch_mode() as part of the quirks for WangXun devices.
+The reported XPCS dev ID on a TC9564 is exactly the same as every other
+XPCS supported by the kernel so we can't use the dev ID to automatically
+determine what operating mode to select. However we can use the feature
+bits in SR_XS_PCS_STS2 to detect 10Gbase-R support.
 
-Rather than introduce another quirk for TC956x let's attempt so solve
-this generically by setting SR_XS_PCS_CTRL2:PCS_TYPE_SEL to a reserved
-value when we detect the right we detect the right combination of phy
-interface and XPCS feature support.
-
-The generic strategy adopted requires the default value of PCS_TYPE_SEL
-to be 0 on devices that support 10Gbase-R. Based on TC9564 documentation
-and the logic already implemented for WangXun I believe this is likely
-to be the case for currently supported XPCS devices. Sadly I don't have
-access to generic XPCS docs to confirm. However I think the benefits
-of avoiding a cargo culted quirk outweights the risk of regression.
+Rather than introduce a quirk let's attempt to solve this generically by
+setting SR_XS_PCS_CTRL2:PCS_TYPE_SEL to a reserved value when we detect
+the right we detect the right combination of phy interface and XPCS
+feature support.
 
 Signed-off-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Alex Elder <elder@riscstar.com>
+(cherry picked from commit d39ac384e506410a193b813d2c025fca0635eb3d)
+[SuperKali: ported from radxa/kernel linux-7.0.11]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
  drivers/net/pcs/pcs-xpcs.c | 39 ++++++++++
  1 file changed, 39 insertions(+)

@@ -1,14 +1,14 @@
 # Vendored build inputs
 
-This directory contains the exact Radxa, Armbian, and Qualcomm source inputs used by the
-Dragon Q8B packages. The Radxa and Qualcomm archives are large files tracked with Git LFS;
+This directory contains the exact Radxa and Armbian source inputs used by the
+Dragon Q8B packages. The Radxa archives are large files tracked with Git LFS;
 patches, metadata, and manifests remain ordinary Git files.
 
 `scripts/refresh-vendor.sh` is the only intended writer. It checks Radxa,
-Armbian, ALSA, Qualcomm FastRPC, Qualcomm Software Center QAIRT, and Fedora
-kernel dist-git revisions. It downloads a staged snapshot of redistributable
-inputs and updates `packaging/inputs.lock` only after all inputs pass
-validation. Fedora kernel is pinned in `config/dragon-q8b.env`, not this
+Armbian, ALSA, Qualcomm Software Center QAIRT, and Fedora kernel dist-git
+revisions. FastRPC is Fedora's `fastrpc` package and is not vendored. It
+downloads a staged snapshot of redistributable inputs and updates
+`packaging/inputs.lock` only after all inputs pass validation. Fedora kernel is pinned in `config/dragon-q8b.env`, not this
 directory. The QAIRT SDK zip is checksum-pinned but never vendored (Qualcomm
 license).
 
@@ -25,15 +25,18 @@ This README is documentation only and is not checksummed.
 
 | Vendored files | Original source |
 | --- | --- |
-| `radxa/kernel/sc8280xp-radxa-dragon-q8b.dts` | [`radxa/kernel`](https://github.com/radxa/kernel/blob/657c0f722940cd9d3b51abfa7383655ec7d2c795/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts), branch `linux-7.0.11`, commit `657c0f722940cd9d3b51abfa7383655ec7d2c795` |
-| `radxa/firmware/radxa-firmware-*.tar.gz` | [`radxa-pkg/radxa-firmware`](https://github.com/radxa-pkg/radxa-firmware/archive/e1761009df008adfd62c77f2c5584e3067449013.tar.gz), commit `e1761009df008adfd62c77f2c5584e3067449013` |
-| `radxa/overlays/radxa-overlays-*.tar.gz` | [`radxa-pkg/radxa-overlays`](https://github.com/radxa-pkg/radxa-overlays/archive/074a207a307d585d9bb899cb35b575be3043d950.tar.gz), commit `074a207a307d585d9bb899cb35b575be3043d950` |
-| `radxa/alsa/alsa-ucm-conf-*.tar.gz` | [`radxa-pkg/alsa-ucm-conf` tag `1.2.16.1-radxa-1`](https://github.com/radxa-pkg/alsa-ucm-conf/releases/tag/1.2.16.1-radxa-1) git tarball with the `alsa-project/alsa-ucm-conf` submodule |
-| `armbian/sc8280xp-edge-patches/*.patch` | [`armbian/build`](https://github.com/armbian/build/tree/1f33ee9db0063ec281d3c273ac5df5dcd6f84450/patch/kernel/archive/sc8280xp-edge), commit `1f33ee9db0063ec281d3c273ac5df5dcd6f84450` |
-| `qualcomm/fastrpc/fastrpc-*.tar.gz` | [`qualcomm/fastrpc`](https://github.com/qualcomm/fastrpc/archive/refs/tags/v1.0.6.tar.gz), tag `v1.0.6`, commit `5f0b6a33a19f3f7f0c06709846752a2caf64e413` |
+| `radxa/firmware/radxa-firmware-*.tar.gz` | [`radxa-pkg/radxa-firmware`](https://github.com/radxa-pkg/radxa-firmware/archive/11ce94cd3c889c53e7cd681a39cdf6a10bef8daf.tar.gz), commit `11ce94cd3c889c53e7cd681a39cdf6a10bef8daf` |
+| `radxa/overlays/radxa-overlays-*.tar.gz` | [`radxa-pkg/radxa-overlays`](https://github.com/radxa-pkg/radxa-overlays/archive/8644ac58dfcbf7d2694398424be320f082aa64ae.tar.gz), commit `8644ac58dfcbf7d2694398424be320f082aa64ae` |
+| `radxa/alsa/alsa-ucm-conf-*.tar.gz` | [`radxa-pkg/alsa-ucm-conf` tag `1.2.16.1-radxa-5`](https://github.com/radxa-pkg/alsa-ucm-conf/releases/tag/1.2.16.1-radxa-5) git tarball with the `alsa-project/alsa-ucm-conf` submodule |
+| `armbian/sc8280xp-edge-patches/*.patch` | [`armbian/build`](https://github.com/armbian/build/tree/e5cd05acd7b90c1ef8d0b206ef521220e246ab4c/patch/kernel/archive/sc8280xp-edge), commit `e5cd05acd7b90c1ef8d0b206ef521220e246ab4c` |
+
+The Q8B board device tree is not a separate vendored file: Armbian's queue
+creates and maintains `sc8280xp-radxa-dragon-q8b.dts` itself.
 
 The Armbian patch filenames are listed in
-[`../config/armbian-sc8280xp-edge-patches.list`](../config/armbian-sc8280xp-edge-patches.list);
+[`../config/armbian-sc8280xp-edge-patches.list`](../config/armbian-sc8280xp-edge-patches.list),
+which is generated from that directory minus
+[`../config/armbian-sc8280xp-edge-patches.exclude`](../config/armbian-sc8280xp-edge-patches.exclude);
 each file was taken from the `patch/kernel/archive/sc8280xp-edge/` directory
 at that exact commit. `SHA256SUMS` and the Armbian checksum manifest are
 repository-generated provenance and integrity files, not upstream source

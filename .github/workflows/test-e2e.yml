@@ -12,9 +12,9 @@ on:
         required: false
         default: ''
       fedora_release:
-        description: Fedora release version (e.g. 44)
+        description: Fedora release version (e.g. 45)
         required: false
-        default: '44'
+        default: '45'
       timeout:
         description: Execution timeout in seconds
         required: false
@@ -27,9 +27,9 @@ jobs:
   e2e-test:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
-    container: fedora:44
+    container: fedora:45
     env:
-      FEDORA_RELEASE: ${{ inputs.fedora_release || '44' }}
+      FEDORA_RELEASE: ${{ inputs.fedora_release || '45' }}
     steps:
       - name: Install QEMU and test dependencies
         run: |
@@ -68,7 +68,7 @@ jobs:
             --timeout "${INPUT_TIMEOUT:-3000}"
       - name: Upload QEMU E2E test logs
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qemu-e2e-logs-${{ github.run_id }}
           path: ${{ runner.temp }}/qemu-e2e

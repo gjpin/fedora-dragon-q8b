@@ -11,7 +11,7 @@ aarch64 virtual machine.
 Options:
   --copr OWNER/PROJECT     COPR repository to test (e.g. user/dragon-q8b)
   --rpm-dir DIR            Local directory containing RPM packages to install and test
-  --release N              Fedora release version (default: 44)
+  --release N              Fedora release version (default: 45)
   --image FILE             Path to an existing base Fedora aarch64 cloud image (.qcow2)
   --image-url URL          URL to download base Fedora aarch64 cloud image
   --firmware FILE          Path to UEFI firmware code (QEMU_EFI.fd / edk2-aarch64-code.fd)
@@ -19,7 +19,7 @@ Options:
   --cpu CPU                QEMU CPU model (default: auto: host for KVM/HVF, max for TCG)
   --memory MB              VM memory in megabytes (default: 4096)
   --smp N                  Number of virtual CPUs (default: 4)
-  --timeout SEC            Execution timeout in seconds (default: 1200)
+  --timeout SEC            Execution timeout in seconds (default: 3000)
   --output DIR             Directory to save console logs and test reports
   --dry-run                Print QEMU launch command and exit without starting VM
   -h, --help               Show this help message
@@ -33,7 +33,7 @@ source "$repo_root/config/dragon-q8b.env"
 copr_repo=""
 rpm_dir=""
 image_file=""
-target_release="${FEDORA_RELEASE:-44}"
+target_release="${FEDORA_RELEASE:-45}"
 image_url=""
 firmware_code=""
 accel="auto"
@@ -167,7 +167,7 @@ detect_accelerator
 
 resolve_fedora_cloud_image_url() {
     local images_url name checksum_text listing
-    if [[ "$target_release" == "${FEDORA_RELEASE:-44}" && -n "${FEDORA_CLOUD_IMAGES_URL:-}" ]]; then
+    if [[ "$target_release" == "${FEDORA_RELEASE:-45}" && -n "${FEDORA_CLOUD_IMAGES_URL:-}" ]]; then
         images_url=$FEDORA_CLOUD_IMAGES_URL
     else
         images_url="https://download.fedoraproject.org/pub/fedora/linux/releases/${target_release}/Cloud/aarch64/images/"
@@ -341,7 +341,6 @@ userspace_q8b_pkgs=(
     dragon-q8b-boot
     dragon-q8b-overlays
     dragon-q8b-alsa-ucm
-    fastrpc
     dragon-q8b-fastrpc
     dragon-q8b-qnn
 )
@@ -358,7 +357,7 @@ mount_rpm_dir() {
     rpms_dev=$(blkid -L Q8BRPMS 2>/dev/null || true)
     if [[ -z "$rpms_dev" ]]; then
         for cand in /dev/disk/by-label/Q8BRPMS /dev/vdb /dev/vdc /dev/sda /dev/sdb; do
-            if [[ -e "$cand" ]] && blkid "$cand" 2>/dev/null | grep -q 'LABEL="Q8BRPMS"'; then
+            if [[ -e "$cand" ]] && grep -q 'LABEL="Q8BRPMS"' <<<"$(blkid "$cand" 2>/dev/null)"; then
                 rpms_dev=$cand
                 break
             fi
@@ -402,7 +401,9 @@ install_local_rpms() {
     fi
     if [[ ${#nodeps[@]} -gt 0 ]]; then
         echo "Installing dragon-q8b-support with --nodeps (custom kernel not present in QEMU)"
-        rpm -Uvh --nodeps "${nodeps[@]}"
+        # Locally built test RPMs are unsigned; Fedora 45's RPM 6 enforces
+        # signatures (_pkgverify_level all) unless told not to.
+        rpm -Uvh --nodeps --nosignature "${nodeps[@]}"
     fi
 }
 
@@ -594,7 +595,9 @@ qemu_args=(
     -monitor "none"
 )
 
-if "$qemu_cmd" -help 2>/dev/null | grep -q -- '-virtfs'; then
+# Here-string, not a pipe: grep -q exits at the first match and, with
+# pipefail, QEMU's SIGPIPE would turn a match into a failure.
+if grep -q -- '-virtfs' <<<"$("$qemu_cmd" -help 2>/dev/null)"; then
     qemu_args+=(-virtfs "local,path=$repo_root,mount_tag=repo,security_model=none,readonly=on")
 fi
 

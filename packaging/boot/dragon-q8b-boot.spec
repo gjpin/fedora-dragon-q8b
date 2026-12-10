@@ -1,6 +1,6 @@
 %{!?package_release:%global package_release 1}
 %{!?_presetdir:%global _presetdir %{_prefix}/lib/systemd/system-preset}
-%{!?_tmpfilesdir:%global _tmpfilesdir %{_prefix}/lib/tmpfiles.d}
+%{!?_udevrulesdir:%global _udevrulesdir %{_prefix}/lib/udev/rules.d}
 
 Name:           dragon-q8b-boot
 Version:        0.1.0
@@ -29,14 +29,15 @@ Source7:        50-dragon-q8b.install
 Source8:        91-dragon-q8b.install
 Source9:        cmdline.tokens
 Source10:       dragon-q8b-thermal.service
-Source11:       dragon-q8b-thermal.tmpfiles
+Source11:       85-dragon-q8b-thermal.rules
 Source12:       50-dragon-q8b.preset
 Source13:       dragon-q8b-cmdline
+Source14:       96-dragon-q8b.install
 
 %description
 Installs Dragon Q8B kernel-install hooks, append-only kernel command-line
 tokens, Qualcomm firmware initramfs policy, Bluetooth address setup, and
-thermal governor defaults. Kernel packages rebuild initramfs; this RPM
+thermal governor configuration. Kernel packages rebuild initramfs; this RPM
 does not call dracut.
 
 %prep
@@ -57,12 +58,15 @@ install -Dpm0755 %{SOURCE7} %{buildroot}%{_prefix}/lib/kernel/install.d/50-drago
 install -Dpm0755 %{SOURCE8} %{buildroot}%{_prefix}/lib/kernel/install.d/91-dragon-q8b.install
 install -Dpm0644 %{SOURCE9} %{buildroot}%{_prefix}/lib/dragon-q8b/cmdline.tokens
 install -Dpm0644 %{SOURCE10} %{buildroot}%{_unitdir}/dragon-q8b-thermal.service
-install -Dpm0644 %{SOURCE11} %{buildroot}%{_tmpfilesdir}/dragon-q8b-thermal.conf
+install -Dpm0644 %{SOURCE11} %{buildroot}%{_udevrulesdir}/85-dragon-q8b-thermal.rules
 install -Dpm0644 %{SOURCE12} %{buildroot}%{_presetdir}/50-dragon-q8b.preset
 install -Dpm0755 %{SOURCE13} %{buildroot}%{_libexecdir}/dragon-q8b-cmdline
+install -Dpm0755 %{SOURCE14} %{buildroot}%{_prefix}/lib/kernel/install.d/96-dragon-q8b.install
+install -d %{buildroot}%{_sharedstatedir}/dragon-q8b
 
 %post
 %systemd_post dragon-q8b-bt.service dragon-q8b-thermal.service
+%udev_rules_update
 if [ -x %{_libexecdir}/dragon-q8b-cmdline ]; then
     %{_libexecdir}/dragon-q8b-cmdline apply || :
 fi
@@ -78,8 +82,10 @@ fi
 
 %postun
 %systemd_postun_with_restart dragon-q8b-bt.service dragon-q8b-thermal.service
+%udev_rules_update
 
 %files
+%dir %{_sysconfdir}/dragon-q8b
 %config(noreplace) %{_sysconfdir}/dragon-q8b/bluetooth.conf
 %config(noreplace) %{_sysconfdir}/dragon-q8b/thermal.conf
 %config(noreplace) %{_sysconfdir}/dracut.conf.d/40-dragon-q8b.conf
@@ -92,11 +98,42 @@ fi
 %{_libexecdir}/dragon-q8b-cmdline
 %{_prefix}/lib/kernel/install.d/50-dragon-q8b.install
 %{_prefix}/lib/kernel/install.d/91-dragon-q8b.install
+%{_prefix}/lib/kernel/install.d/96-dragon-q8b.install
+%dir %{_prefix}/lib/dragon-q8b
 %{_prefix}/lib/dragon-q8b/cmdline.tokens
-%{_tmpfilesdir}/dragon-q8b-thermal.conf
+%{_udevrulesdir}/85-dragon-q8b-thermal.rules
+# Tokens dragon-q8b-cmdline added and may therefore remove again.
+%dir %{_sharedstatedir}/dragon-q8b
+%ghost %attr(0644,root,root) %{_sharedstatedir}/dragon-q8b/cmdline-owned
 %{_presetdir}/50-dragon-q8b.preset
 
 %changelog
+* Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-7
+- Move the default-boot-entry guard to 96-dragon-q8b.install. Fedora's
+  95-set-boot-entry.install is what makes a new kernel the default, so the
+  guard never fired from the 91 plugin. It now restores the previous default
+  only when that was a Q8B kernel.
+- Keep board cmdline tokens in GRUB_CMDLINE_LINUX as well, so grub2-mkconfig
+  no longer strips them from every boot entry.
+- Force the real UFS platform module (ufshcd_pltfrm) into the initramfs; the
+  unknown name ufshcd_platform also kept sdhci_msm from being forced.
+- Write the BLS devicetree path with the same prefix as the entry's linux
+  path, so it also resolves when /boot is not a separate partition.
+- Default to the step_wise thermal governor, the one Fedora kernels provide,
+  drop the tmpfiles rule that wrote the missing power_allocator governor at
+  every boot, and apply the configured governor to late thermal zones.
+- Set a Bluetooth address only on controllers that have none.
+- Own /etc/dragon-q8b, /usr/lib/dragon-q8b and /var/lib/dragon-q8b.
+
+* Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-6
+- Keep a kernel with the Q8B DTB as the default boot entry when a stock Fedora
+  kernel (no Q8B DTB) is installed; stock kernels remain as fallback entries.
+- Merge overlays into a temp file and rename it into place; a failed strict
+  merge no longer deletes the DTB a boot entry points at.
+- Edit BLS entries directly instead of grubby, which created
+  /etc/kernel/cmdline and rewrote /etc/default/grub.
+- Include Fedora's compressed (.xz) firmware names in the initramfs list.
+
 * Tue Sep 01 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-5
 - Clean up thermal management to reflect autonomous ADSP firmware fan control.
 

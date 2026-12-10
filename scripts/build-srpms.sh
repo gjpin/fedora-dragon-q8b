@@ -13,7 +13,7 @@ Options:
   --output DIR          Destination directory for generated .src.rpm files (required)
   --binary-output DIR   Also write binary RPMs for non-kernel packages to DIR
   --source-dir DIR      Fedora kernel source tree directory (required if building kernel)
-  --release N           Fedora release number (default: 44)
+  --release N           Fedora release number (default: FEDORA_RELEASE from config/dragon-q8b.env)
   --packages "PKG..."   Space/comma-separated list of packages to build (default: "all")
   -h, --help            Show this help message
 EOF
@@ -27,8 +27,6 @@ RADXA_FIRMWARE_REF=${RADXA_FIRMWARE_REF_OVERRIDE:-$RADXA_FIRMWARE_REF}
 RADXA_FIRMWARE_VERSION=${RADXA_FIRMWARE_VERSION_OVERRIDE:-$RADXA_FIRMWARE_VERSION}
 RADXA_OVERLAYS_REF=${RADXA_OVERLAYS_REF_OVERRIDE:-$RADXA_OVERLAYS_REF}
 ALSA_UCM_VERSION=${ALSA_UCM_VERSION_OVERRIDE:-$ALSA_UCM_VERSION}
-FASTRPC_REF=${FASTRPC_REF_OVERRIDE:-$FASTRPC_REF}
-FASTRPC_VERSION=${FASTRPC_VERSION_OVERRIDE:-$FASTRPC_VERSION}
 QAIRT_VERSION=${QAIRT_VERSION_OVERRIDE:-$QAIRT_VERSION}
 QAIRT_DOWNLOAD_URL=${QAIRT_DOWNLOAD_URL_OVERRIDE:-$QAIRT_DOWNLOAD_URL}
 QAIRT_ARCHIVE_SHA256=${QAIRT_ARCHIVE_SHA256_OVERRIDE:-$QAIRT_ARCHIVE_SHA256}
@@ -50,7 +48,7 @@ PACKAGE_RELEASE=${PACKAGE_RELEASE_OVERRIDE:-$default_package_release}
 source_dir=
 output=
 binary_output=
-release=${FEDORA_RELEASE:-44}
+release=${FEDORA_RELEASE:-45}
 packages_arg="all"
 
 while [[ $# -gt 0 ]]; do
@@ -133,7 +131,7 @@ package_dirs=(
     "boot:dragon-q8b-boot"
     "overlays:dragon-q8b-overlays"
     "alsa:dragon-q8b-alsa-ucm"
-    "fastrpc:fastrpc"
+    "fastrpc:dragon-q8b-fastrpc"
     "qnn:dragon-q8b-qnn"
     "kernel-meta:dragon-q8b-kernel"
     "meta:dragon-q8b-support"
@@ -175,12 +173,6 @@ for entry in "${package_dirs[@]}"; do
             "$topdir/SOURCES/"
         sed -i "s/^%global alsa_ucm_version .*/%global alsa_ucm_version $ALSA_UCM_VERSION/" \
             "$topdir/SPECS/$spec_name"
-    fi
-    if [[ "$package_dir" == fastrpc ]]; then
-        sed -i "s/^%global fastrpc_version .*/%global fastrpc_version $FASTRPC_VERSION/" \
-            "$topdir/SPECS/$spec_name"
-        cp "$repo_root/vendor/qualcomm/fastrpc/fastrpc-${FASTRPC_VERSION}.tar.gz" \
-            "$topdir/SOURCES/"
     fi
     if [[ "$package_dir" == qnn ]]; then
         for qnn_source in dragon-q8b-qnn-sync dragon-q8b-qnn.conf; do

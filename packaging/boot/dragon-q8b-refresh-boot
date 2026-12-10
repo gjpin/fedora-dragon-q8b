@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Merge enabled Dragon Q8B overlays into the board DTB and point BLS/grubby at
+# Merge enabled Dragon Q8B overlays into the board DTB and point the BLS entries at
 # the result. Invoked from kernel-install plugins and dragon-q8b-overlay.
 set -Eeuo pipefail
 
@@ -14,7 +14,8 @@ usage() {
 Usage: dragon-q8b-refresh-boot [--kernel-version VERSION] [--best-effort]
 
 Merge overlays from /etc/dragon-q8b/overlays.conf into the Q8B DTB with
-fdtoverlay and set the BLS devicetree key (grubby --devtree as fallback).
+fdtoverlay and set the BLS devicetree key. (Fedora's grubby no longer
+supports --devtree, so BLS entries are edited directly.)
 
 Without --best-effort, a missing overlay, missing fdtoverlay, merge
 failure, or no eligible Q8B DTB is an error. Kernel-install hooks pass
@@ -47,9 +48,27 @@ read_overlays() {
     awk 'NF && $1 !~ /^#/ {print $1}' "$overlay_conf"
 }
 
+# Atomically install SRC as DEST (temp file in DEST's directory, then rename),
+# so a crash or failure never leaves a truncated or missing DTB behind a BLS
+# entry that points at it.
+install_dtb() {
+    local src=$1 dest=$2 tmp
+    tmp=$(mktemp "$(dirname "$dest")/.dragon-q8b-dtb.XXXXXX")
+    if cp "$src" "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dest"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
+# Merge the enabled overlays into BASE and install the result as DEST.
+# On failure DEST is never removed: in best-effort mode it becomes the plain
+# base DTB; otherwise the previous DEST is kept (or the base DTB installed if
+# there was none) so the boot entry stays bootable, and 1 is returned.
 merge_dtb() {
     local base=$1 dest=$2
-    local -a args=() requested=() overlay name
+    local -a args=() requested=()
+    local overlay name merged
     mkdir -p "$(dirname "$dest")"
     while IFS= read -r name; do
         [[ -n "$name" ]] || continue
@@ -57,74 +76,92 @@ merge_dtb() {
         overlay="$overlay_dir/${name}.dtbo"
         if [[ ! -f "$overlay" ]]; then
             printf '[dragon-q8b-boot] missing overlay %s\n' "$overlay" >&2
-            if [[ "$best_effort" -eq 0 ]]; then
-                return 1
-            fi
+            [[ "$best_effort" -eq 1 ]] || { keep_bootable "$base" "$dest"; return 1; }
             continue
         fi
         args+=("$overlay")
     done < <(read_overlays)
     if [[ ${#requested[@]} -eq 0 || ${#args[@]} -eq 0 ]]; then
-        cp -a "$base" "$dest"
-        if [[ ${#requested[@]} -gt 0 && ${#args[@]} -eq 0 ]]; then
-            printf '[dragon-q8b-boot] no requested overlays found; copied base DTB\n' >&2
+        install_dtb "$base" "$dest" || return 1
+        if [[ ${#requested[@]} -gt 0 ]]; then
+            printf '[dragon-q8b-boot] no requested overlays found; installed base DTB\n' >&2
             [[ "$best_effort" -eq 1 ]] || return 1
         fi
         return 0
     fi
-    command -v fdtoverlay >/dev/null 2>&1 || {
+    if ! command -v fdtoverlay >/dev/null 2>&1; then
         printf '[dragon-q8b-boot] fdtoverlay not found\n' >&2
         if [[ "$best_effort" -eq 1 ]]; then
-            cp -a "$base" "$dest"
-            return 0
+            install_dtb "$base" "$dest"
+            return
         fi
+        keep_bootable "$base" "$dest"
         return 1
-    }
-    if fdtoverlay -i "$base" -o "$dest" "${args[@]}"; then
+    fi
+    merged=$(mktemp "$(dirname "$dest")/.dragon-q8b-merge.XXXXXX")
+    if fdtoverlay -i "$base" -o "$merged" "${args[@]}" && [[ -s "$merged" ]]; then
+        chmod 0644 "$merged"
+        mv -f "$merged" "$dest"
         return 0
     fi
-    printf '[dragon-q8b-boot] fdtoverlay failed\n' >&2
+    rm -f "$merged"
+    printf '[dragon-q8b-boot] fdtoverlay failed for %s\n' "$dest" >&2
     if [[ "$best_effort" -eq 1 ]]; then
-        cp -a "$base" "$dest"
-        return 0
+        install_dtb "$base" "$dest"
+        return
     fi
-    rm -f "$dest"
+    keep_bootable "$base" "$dest"
     return 1
 }
 
+# Strict-mode failure: leave an existing DEST untouched, or install the base
+# DTB when there is none, so the BLS devicetree line never dangles.
+keep_bootable() {
+    local base=$1 dest=$2
+    [[ -s "$dest" ]] || install_dtb "$base" "$dest" || :
+}
+
+# Point every BLS entry of VERSION at the merged DTB. GRUB resolves the
+# devicetree path like the entry's linux path: relative to the /boot
+# filesystem when /boot is its own partition ("/vmlinuz-...") and to the root
+# filesystem otherwise ("/boot/vmlinuz-..."), so the same prefix is reused.
 set_bls_devicetree() {
-    local version=$1 dtb=$2
-    local relpath entry
-    relpath="dtb-$version/$dtb_relpath"
+    local version=$1
+    local entry linux_path prefix tmp
     shopt -s nullglob
     for entry in \
         /boot/loader/entries/*"${version}"*.conf \
         /boot/efi/loader/entries/*"${version}"*.conf \
         /loader/entries/*"${version}"*.conf; do
         [[ -f "$entry" ]] || continue
-        if grep -q '^devicetree ' "$entry"; then
-            sed -i "s#^devicetree .*#devicetree /${relpath}#" "$entry"
+        linux_path=$(awk '$1 == "linux" {print $2; exit}' "$entry")
+        prefix=
+        if [[ "$linux_path" == /*/* ]]; then
+            prefix=${linux_path%/*}
+        fi
+        tmp=$(mktemp "$(dirname "$entry")/.dragon-q8b-entry.XXXXXX")
+        # awk with ENVIRON, not sed: the path must not be read as a pattern.
+        if DTB_LINE="devicetree ${prefix}/dtb-${version}/${dtb_relpath}" awk '
+                $1 == "devicetree" { if (!done) print ENVIRON["DTB_LINE"]; done = 1; next }
+                { print }
+                END { if (!done) print ENVIRON["DTB_LINE"] }
+            ' "$entry" > "$tmp"; then
+            if cmp -s "$tmp" "$entry"; then
+                rm -f "$tmp"
+            else
+                chmod --reference="$entry" "$tmp" 2>/dev/null || chmod 0644 "$tmp"
+                mv -f "$tmp" "$entry"
+            fi
         else
-            printf 'devicetree /%s\n' "$relpath" >> "$entry"
+            rm -f "$tmp"
         fi
     done
     shopt -u nullglob
 }
 
-set_grubby_devicetree() {
-    local version=$1 dtb=$2
-    command -v grubby >/dev/null 2>&1 || return 0
-    local image
-    for image in "/usr/lib/modules/$version/vmlinuz" "/lib/modules/$version/vmlinuz" "/boot/vmlinuz-$version"; do
-        if [[ -f "$image" ]]; then
-            grubby --update-kernel "$image" --devtree "$dtb" || true
-            return 0
-        fi
-    done
-}
-
 status=0
 processed=0
+candidates=0
 declare -A seen_dirs
 for module_dir in /usr/lib/modules/* /lib/modules/*; do
     [[ -d "$module_dir" ]] || continue
@@ -140,17 +177,18 @@ for module_dir in /usr/lib/modules/* /lib/modules/*; do
         printf '[dragon-q8b-boot] no Q8B DTB for %s\n' "$version" >&2
         continue
     }
+    candidates=$((candidates + 1))
     dest="/boot/dtb-$version/$dtb_relpath"
     if merge_dtb "$base_dtb" "$dest"; then
         processed=$((processed + 1))
-        set_bls_devicetree "$version" "$dest"
-        set_grubby_devicetree "$version" "$dest"
+        set_bls_devicetree "$version"
     else
         status=1
-        [[ "$best_effort" -eq 1 ]] || continue
+        # keep_bootable left a DTB in place; make sure the entry points at it.
+        [[ -s "$dest" ]] && set_bls_devicetree "$version"
     fi
 done
-if [[ "$best_effort" -eq 0 && "$processed" -eq 0 ]]; then
+if [[ "$best_effort" -eq 0 && "$candidates" -eq 0 ]]; then
     printf '[dragon-q8b-boot] no eligible Q8B kernel DTB to refresh\n' >&2
     status=1
 fi

@@ -1,15 +1,22 @@
 # Q8B-only firmware and DSP paths, relative to radxa-firmware-sc8280xp/ in the
 # Radxa firmware archive. Destinations are under the system root (/).
 # Lines ending in / are copied recursively. Lines starting with optional: are
-# installed when present (AudioReach topology is not in the current archive).
+# installed when present. The AudioReach topology is not listed: Fedora
+# qcom-firmware ships radxa/dragon-q8b/SC8280XP-Radxa-Dragon-Q8B-tplg.bin.xz.
 #
 # Do not own all of /usr/lib/firmware/qcom/sc8280xp/: Fedora qcom-firmware
 # owns LENOVO/21BX/ GPU ZAP that the DTS reuses. Do not ship the generic
 # SoC-root qcdxkmsuc8280.mbn.
 
+# Fedora qcom-firmware also ships radxa/dragon-q8b/qcadsp8280.mbn.xz, and the
+# kernel loads an uncompressed file before .xz, so this copy deliberately takes
+# precedence. Radxa's build (2026-09-16) adds the battery-manager sensor/EMI
+# services that the ADSP fan control relies on; drop this line once Fedora
+# ships the same blob (compare sha256 after xz -d).
 lib/firmware/qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn
+# Not in Fedora qcom-firmware.
 lib/firmware/qcom/sc8280xp/qccdsp8280.mbn
 lib/firmware/qcom/sc8280xp/qupv3fw.elf
-lib/firmware/qcom/vpu/vpu20_p4_gen2_s6.mbn
+# vpu20_p4_gen2_s6.mbn is not listed: Fedora qcom-firmware ships the identical
+# blob (.xz), and an uncompressed copy here would shadow Fedora updates.
 usr/share/qcom/sc8280xp/radxa/dragon-q8b/dsp/
-optional:lib/firmware/qcom/sc8280xp/SC8280XP-Radxa-Dragon-Q8B-tplg.bin

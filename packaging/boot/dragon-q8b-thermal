@@ -3,14 +3,16 @@
 # dragon-q8b-thermal - Thermal Governor Management for Dragon Q8B
 # =============================================================================
 # Reproduces the thermal governor configuration functionality of Radxa OS
-# (rsetup). Default governor is power_allocator. Active cooling (Heatsink 6845B
-# PWM fan) is managed autonomously by ADSP firmware inside the SC8280XP SoC.
+# (rsetup). The default governor is step_wise, the one Fedora's kernel uses:
+# Fedora does not build power_allocator (Radxa OS's default) or bang_bang, and
+# a governor the running kernel does not offer cannot be selected. Active
+# cooling (Heatsink 6845B PWM fan) is managed autonomously by ADSP firmware
+# inside the SC8280XP SoC.
 # =============================================================================
 set -Eeuo pipefail
 
-DEFAULT_GOVERNOR="power_allocator"
+DEFAULT_GOVERNOR="step_wise"
 CONFIG_FILE="/etc/dragon-q8b/thermal.conf"
-PACKAGED_TMPFILES="/usr/lib/tmpfiles.d/dragon-q8b-thermal.conf"
 SYSFS_THERMAL_DIR="/sys/class/thermal"
 
 usage() {
@@ -23,12 +25,14 @@ autonomously by ADSP firmware; Linux thermal governors control SoC
 thermal throttling.
 
 Options:
-  -m, --mode POLICY        Set thermal governor policy (default: power_allocator)
-                           Supported: step_wise, power_allocator, user_space,
-                                      fair_share, bang_bang
+  -m, --mode POLICY        Set thermal governor policy (default: step_wise).
+                           Only governors the running kernel offers can be
+                           set; --status lists them per zone.
   -s, --status             Display status of all thermal zones and cooling devices
   -p, --persist            Persist the selected governor across system reboots
       --apply-config       Read /etc/dragon-q8b/thermal.conf and apply policy
+      --zone NAME          With --apply-config: only this zone (thermal_zoneN);
+                           used by the udev rule for zones that appear late
   -i, --menu               Open interactive thermal configuration menu
   -b, --batch              Run in non-interactive batch mode (default when options given)
   -n, --dry-run            Show actions without writing to sysfs or disk
@@ -36,9 +40,9 @@ Options:
   -h, --help               Show this help message
 
 Examples:
-  dragon-q8b-thermal                          # Apply default power_allocator
+  dragon-q8b-thermal                          # Apply the configured governor
   dragon-q8b-thermal --status                 # View current temperatures & governors
-  dragon-q8b-thermal -m power_allocator       # Switch to passive thermal throttling
+  dragon-q8b-thermal -m user_space            # Switch to userspace thermal control
   dragon-q8b-thermal -m step_wise -p          # Switch to step_wise and persist
   dragon-q8b-thermal --menu                   # Open interactive rsetup-style menu
 EOF
@@ -65,6 +69,7 @@ PERSIST=0
 DRY_RUN=0
 QUIET=0
 INTERACTIVE=0
+ONLY_ZONE=""
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -85,6 +90,14 @@ while [[ $# -gt 0 ]]; do
         --apply-config)
             ACTION="apply_config"
             shift
+            ;;
+        --zone)
+            ONLY_ZONE=${2:?missing zone name after $1}
+            [[ "$ONLY_ZONE" =~ ^thermal_zone[0-9]+$ ]] || {
+                log_err "Invalid zone name: $ONLY_ZONE"
+                exit 2
+            }
+            shift 2
             ;;
         -i|--menu|--interactive)
             INTERACTIVE=1
@@ -129,7 +142,9 @@ get_thermal_zones() {
     local zones=()
     if [[ -d "$SYSFS_THERMAL_DIR" ]]; then
         for z in "$SYSFS_THERMAL_DIR"/thermal_zone*; do
-            [[ -d "$z" ]] && zones+=("$z")
+            [[ -d "$z" ]] || continue
+            [[ -z "$ONLY_ZONE" || "${z##*/}" == "$ONLY_ZONE" ]] || continue
+            zones+=("$z")
         done
     fi
     printf '%s\n' "${zones[@]:-}"
@@ -222,10 +237,6 @@ show_status() {
     else
         echo "Config file: $CONFIG_FILE (not present, using system defaults)"
     fi
-    if [[ -f "$PACKAGED_TMPFILES" ]]; then
-        echo "Tmpfiles rule: $PACKAGED_TMPFILES"
-        cat "$PACKAGED_TMPFILES"
-    fi
     echo "================================================================================"
 }
 
@@ -253,7 +264,11 @@ set_governor() {
         cur_policy=$(cat "$z/policy" 2>/dev/null || echo "")
 
         if [[ -n "$avail" && " $avail " != *" $target_policy "* ]]; then
-            log_warn "$zid ($type) does not support policy '$target_policy' (available: $avail); skipping."
+            # One line per run is enough; the kernel offers the same governors
+            # to every zone.
+            if [[ "$skipped" -eq 0 && -z "$ONLY_ZONE" ]]; then
+                log_warn "This kernel does not offer governor '$target_policy' (available: $avail); zones keep their current policy."
+            fi
             skipped=$((skipped + 1))
             continue
         fi
@@ -294,15 +309,20 @@ save_persistence() {
         return 0
     fi
 
+    local tmp
     mkdir -p "$(dirname "$CONFIG_FILE")"
-    cat > "$CONFIG_FILE" <<EOF
+    # Temp file beside the config, then rename: never a half-written config.
+    tmp=$(mktemp "$(dirname "$CONFIG_FILE")/.thermal.conf.XXXXXX")
+    cat > "$tmp" <<EOF
 # Configuration for Radxa Dragon Q8B thermal governor
 # Generated by dragon-q8b-thermal on $(date -u +'%Y-%m-%d %H:%M:%S UTC')
-# Packaged tmpfiles live in $PACKAGED_TMPFILES; this tool does not write /etc/tmpfiles.d.
+# Applied at boot by dragon-q8b-thermal.service and, for thermal zones that
+# register later, by the packaged udev rule.
 # Active fan cooling is managed autonomously by ADSP firmware.
 GOVERNOR=${target_policy}
 EOF
-    chmod 0644 "$CONFIG_FILE"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$CONFIG_FILE"
     log "Saved configuration to $CONFIG_FILE"
 }
 
@@ -311,73 +331,72 @@ apply_saved_config() {
     policy=$(read_conf_value GOVERNOR "$DEFAULT_GOVERNOR")
 
     require_root
+    [[ "$policy" =~ ^[a-z_]+$ ]] || {
+        log_err "Invalid GOVERNOR in $CONFIG_FILE: $policy"
+        exit 1
+    }
     log "Applying thermal governor '$policy'"
     set_governor "$policy" 0
 }
 
+# Governors offered by the running kernel (they are the same for every zone).
+available_governors() {
+    local z
+    for z in "$SYSFS_THERMAL_DIR"/thermal_zone*; do
+        [[ -r "$z/available_policies" ]] || continue
+        tr ' ' '\n' < "$z/available_policies" | awk 'NF'
+        return 0
+    done
+}
+
 interactive_menu() {
+    local -a governors
+    local choice index
     while true; do
-        clear
+        mapfile -t governors < <(available_governors)
+        clear 2>/dev/null || :
         echo "================================================================================"
         echo "           Radxa Dragon Q8B Thermal Governor Setup (rsetup style)"
         echo "  Active fan cooling is managed autonomously by ADSP firmware."
         echo "  Select a thermal governor for SoC thermal mitigation/throttling:"
         echo "================================================================================"
-        echo " 1) power_allocator  - Passive cooling / thermal throttling [Default]"
-        echo " 2) step_wise        - Step-wise thermal throttling"
-        echo " 3) user_space       - Userspace thermal control"
-        echo " 4) fair_share       - Distribute cooling load across devices proportionally"
-        echo " 5) bang_bang        - Two-point threshold cooling"
-        echo " 6) View Status      - Show thermal zone temperatures and cooling devices"
-        echo " 7) Exit"
+        if [[ ${#governors[@]} -eq 0 ]]; then
+            echo " (this kernel exposes no thermal zones or governors)"
+        fi
+        for index in "${!governors[@]}"; do
+            if [[ "${governors[$index]}" == "$DEFAULT_GOVERNOR" ]]; then
+                printf ' %d) %s [Default]\n' "$((index + 1))" "${governors[$index]}"
+            else
+                printf ' %d) %s\n' "$((index + 1))" "${governors[$index]}"
+            fi
+        done
+        echo " s) View Status      - Show thermal zone temperatures and cooling devices"
+        echo " q) Exit"
         echo "================================================================================"
-        printf "Select an option [1-7]: "
-        read -r choice
+        printf "Select an option: "
+        read -r choice || exit 0
 
         case "$choice" in
-            1)
-                echo
-                set_governor "power_allocator" 1
-                printf "\nPress Enter to continue..."
-                read -r _
-                ;;
-            2)
-                echo
-                set_governor "step_wise" 1
-                printf "\nPress Enter to continue..."
-                read -r _
-                ;;
-            3)
-                echo
-                set_governor "user_space" 1
-                printf "\nPress Enter to continue..."
-                read -r _
-                ;;
-            4)
-                echo
-                set_governor "fair_share" 1
-                printf "\nPress Enter to continue..."
-                read -r _
-                ;;
-            5)
-                echo
-                set_governor "bang_bang" 1
-                printf "\nPress Enter to continue..."
-                read -r _
-                ;;
-            6)
+            s|S)
                 echo
                 show_status
                 printf "\nPress Enter to return to menu..."
-                read -r _
+                read -r _ || exit 0
                 ;;
-            7|q|Q)
+            q|Q)
                 echo "Exiting."
                 exit 0
                 ;;
             *)
-                echo "Invalid selection."
-                sleep 1
+                if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#governors[@]} )); then
+                    echo
+                    set_governor "${governors[$((choice - 1))]}" 1
+                    printf "\nPress Enter to continue..."
+                    read -r _ || exit 0
+                else
+                    echo "Invalid selection."
+                    sleep 1
+                fi
                 ;;
         esac
     done
@@ -400,7 +419,7 @@ case "$ACTION" in
         set_governor "$MODE" "$PERSIST"
         ;;
     *)
-        log "No options specified; applying packaged thermal policy ($DEFAULT_GOVERNOR)."
+        log "No options specified; applying the configured thermal policy (default $DEFAULT_GOVERNOR)."
         apply_saved_config
         ;;
 esac

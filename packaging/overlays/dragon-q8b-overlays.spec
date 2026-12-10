@@ -22,7 +22,8 @@ Source3:        overlays.conf
 
 %description
 Device-tree overlays for the Dragon Q8B expansion headers and optional FPC
-PCIe connector. The base Q8B device tree is shipped by the custom kernel.
+PCIe connector. The base Q8B device tree is shipped by the custom kernel; the
+kernel gate checks that every overlay applies to it.
 Enable overlays with dragon-q8b-overlay.
 
 %prep
@@ -73,11 +74,19 @@ overlays on the same controller.
 EOF
 
 %files
+%dir %{_sysconfdir}/dragon-q8b
 %config(noreplace) %{_sysconfdir}/dragon-q8b/overlays.conf
 %{_sbindir}/dragon-q8b-overlay
+%dir %{_datadir}/dragon-q8b
 %{_datadir}/dragon-q8b/overlays/
 
 %changelog
+* Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-7
+- Own /etc/dragon-q8b and /usr/share/dragon-q8b.
+
+* Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-6
+- Re-merge every kernel's DTB after restoring overlays.conf on a failed change.
+
 * Tue Sep 01 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-5
 - Remove obsolete pwm-fan overlay; active fan control is handled by ADSP firmware.
 

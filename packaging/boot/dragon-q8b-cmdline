@@ -2,10 +2,26 @@
 # Append or remove Dragon Q8B kernel command-line tokens.
 # Never replaces Fedora's existing BLS options or /etc/kernel/cmdline.
 # Never creates /etc/kernel/cmdline.
+#
+# Edits three places directly:
+#   - every BLS entry's "options" line (what GRUB boots),
+#   - an existing /etc/kernel/cmdline (what kernel-install gives new kernels),
+#   - GRUB_CMDLINE_LINUX in an existing /etc/default/grub. grub2-mkconfig
+#     rewrites the options of every BLS entry from that variable, so a token
+#     missing there disappears the next time grub2-mkconfig runs.
+# /etc/default/grub keeps its modification time: Fedora's 20-grub.install
+# runs grub2-mkconfig (rewriting /etc/kernel/cmdline and every entry) when
+# that file is newer than /etc/kernel/cmdline, and this tool has already made
+# all three places agree.
+#
+# grubby is deliberately not used: `grubby --update-kernel=ALL --args` creates
+# /etc/kernel/cmdline from the last entry when it is missing (freezing every
+# later kernel's command line) and rewrites grubenv.
 set -Eeuo pipefail
 
 tokens_file=${DRAGON_Q8B_TOKENS_FILE:-/usr/lib/dragon-q8b/cmdline.tokens}
 etc_cmdline=${DRAGON_Q8B_CMDLINE_FILE:-/etc/kernel/cmdline}
+grub_default=${DRAGON_Q8B_GRUB_DEFAULT_FILE:-/etc/default/grub}
 owned_file=${DRAGON_Q8B_OWNED_FILE:-/var/lib/dragon-q8b/cmdline-owned}
 only_version=
 
@@ -86,6 +102,10 @@ file_has_token() {
     line_has_token "$content" "$token"
 }
 
+# Temp file in the destination's directory so the final mv is an atomic
+# same-filesystem rename that keeps the directory's SELinux context.
+mktemp_beside() { mktemp "$(dirname "$1")/.dragon-q8b-cmdline.XXXXXX"; }
+
 atomic_replace() {
     local dest=$1 tmp=$2
     if command -v chmod >/dev/null 2>&1 && chmod --reference="$dest" "$tmp" 2>/dev/null; then
@@ -94,13 +114,92 @@ atomic_replace() {
         chmod "$(stat -c '%a' "$dest")" "$tmp"
     fi
     mv "$tmp" "$dest"
+    # A file created beside DEST gets the directory's default SELinux type,
+    # which is not always DEST's (for example bootloader_etc_t).
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon "$dest" 2>/dev/null || :
+    fi
+}
+
+# Add TOKEN to (apply) or drop it from (remove) the last GRUB_CMDLINE_LINUX
+# assignment of an existing /etc/default/grub. Only a single-line assignment
+# with a double-quoted, single-quoted or bare value is edited; anything else
+# is left alone and reported.
+update_grub_default() {
+    local action=$1 token=$2 tmp rc=0
+    [[ -f "$grub_default" ]] || return 0
+    [[ "$token" =~ ^[A-Za-z0-9._=,:/+-]+$ ]] || {
+        log "not adding $token to $grub_default (unsupported characters)"
+        return 0
+    }
+    tmp=$(mktemp_beside "$grub_default")
+    awk -v tok="$token" -v action="$action" '
+        function edit(value,    quote, inner, n, a, i, out, seen) {
+            quote = "\""
+            if (value ~ /^".*"$/) {
+                inner = substr(value, 2, length(value) - 2)
+                if (inner ~ /"/) return ""
+            } else if (value ~ /^\x27.*\x27$/) {
+                quote = "\x27"
+                inner = substr(value, 2, length(value) - 2)
+                if (inner ~ /\x27/) return ""
+            } else if (value ~ /^[A-Za-z0-9._=,:\/+-]*$/) {
+                inner = value
+            } else {
+                return ""
+            }
+            n = split(inner, a, /[[:space:]]+/)
+            out = ""
+            seen = 0
+            for (i = 1; i <= n; i++) {
+                if (a[i] == "") continue
+                if (a[i] == tok) {
+                    seen = 1
+                    if (action == "remove") continue
+                }
+                out = (out == "" ? a[i] : out " " a[i])
+            }
+            if (action == "apply" && !seen) out = (out == "" ? tok : out " " tok)
+            return "GRUB_CMDLINE_LINUX=" quote out quote
+        }
+        { lines[NR] = $0 }
+        /^GRUB_CMDLINE_LINUX=/ { last = NR }
+        END {
+            status = 0
+            for (i = 1; i <= NR; i++) {
+                if (i == last) {
+                    new = edit(substr(lines[i], length("GRUB_CMDLINE_LINUX=") + 1))
+                    if (new == "") { status = 3; print lines[i] }
+                    else print new
+                } else {
+                    print lines[i]
+                }
+            }
+            if (!last && action == "apply") print "GRUB_CMDLINE_LINUX=\"" tok "\""
+            exit status
+        }
+    ' "$grub_default" > "$tmp" || rc=$?
+    if [[ "$rc" -eq 3 ]]; then
+        rm -f "$tmp"
+        log "could not parse GRUB_CMDLINE_LINUX in $grub_default; add or remove $token there by hand"
+        return 0
+    elif [[ "$rc" -ne 0 ]]; then
+        rm -f "$tmp"
+        return "$rc"
+    fi
+    if cmp -s "$tmp" "$grub_default"; then
+        rm -f "$tmp"
+        return 0
+    fi
+    touch -r "$grub_default" "$tmp"
+    atomic_replace "$grub_default" "$tmp"
 }
 
 append_token_to_file() {
     local file=$1 token=$2 tmp
     [[ -f "$file" ]] || return 0
     file_has_token "$file" "$token" && return 0
-    tmp=$(mktemp)
+    tmp=$(mktemp_beside "$file")
     awk -v tok="$token" '
         {
             lines[NR] = $0
@@ -125,7 +224,7 @@ append_token_to_file() {
 remove_token_from_file() {
     local file=$1 token=$2 tmp
     [[ -f "$file" ]] || return 0
-    tmp=$(mktemp)
+    tmp=$(mktemp_beside "$file")
     awk -v tok="$token" '
         function del_tok(s,    n, a, i, out) {
             n = split(s, a, /[[:space:]]+/)
@@ -165,69 +264,41 @@ bls_entries() {
 
 update_bls_entry() {
     local entry=$1 action=$2 token=$3
-    local line new rest
+    local line new rest tmp
     [[ -f "$entry" ]] || return 0
-    if ! grep -q '^options ' "$entry"; then
-        return 0
-    fi
-    line=$(grep '^options ' "$entry" | head -n1)
+    line=$(grep -m1 '^options ' "$entry" || true)
+    [[ -n "$line" ]] || return 0
     rest=${line#options }
     rest=${rest# }
     if [[ "$action" == apply ]]; then
         new=$(append_token_to_line "$rest" "$token")
-        new=${new%$'\n'}
     else
         new=$(strip_token_from_line "$rest" "$token")
-        new=${new%$'\n'}
     fi
     [[ "$new" == "$rest" ]] && return 0
-    if [[ -n "$new" ]]; then
-        sed -i "s#^options .*#options ${new}#" "$entry"
-    fi
+    [[ -n "$new" ]] || return 0
+    # awk, not sed: option values may contain & or the sed delimiter.
+    tmp=$(mktemp_beside "$entry")
+    NEW_OPTIONS=$new awk '
+        !done && /^options / { print "options " ENVIRON["NEW_OPTIONS"]; done = 1; next }
+        { print }
+    ' "$entry" > "$tmp"
+    atomic_replace "$entry" "$tmp"
 }
 
-vmlinuz_for_version() {
-    local version=$1 image
-    for image in \
-        "/usr/lib/modules/$version/vmlinuz" \
-        "/lib/modules/$version/vmlinuz" \
-        "/boot/vmlinuz-$version"; do
-        if [[ -f "$image" ]]; then
-            printf '%s\n' "$image"
-            return 0
-        fi
-    done
-    return 1
-}
-
-grubby_update() {
-    local action=$1 token=$2 version=${3:-} image
-    command -v grubby >/dev/null 2>&1 || return 1
-    if [[ "$action" == apply ]]; then
-        if [[ -n "$version" ]]; then
-            image=$(vmlinuz_for_version "$version") || return 1
-            grubby --update-kernel "$image" --args="$token" || return 1
-        else
-            grubby --update-kernel=ALL --args="$token" || return 1
-        fi
-    else
-        if [[ -n "$version" ]]; then
-            image=$(vmlinuz_for_version "$version") || return 1
-            grubby --update-kernel "$image" --remove-args="$token" || return 1
-        else
-            grubby --update-kernel=ALL --remove-args="$token" || return 1
-        fi
-    fi
+grub_default_has_token() {
+    local token=$1 line
+    [[ -f "$grub_default" ]] || return 1
+    line=$(grep '^GRUB_CMDLINE_LINUX=' "$grub_default" | tail -n1 || true)
+    line=${line#GRUB_CMDLINE_LINUX=}
+    line=${line//[\"\']/ }
+    line_has_token "$line" "$token"
 }
 
 token_present_anywhere() {
     local token=$1 entry line rest
     file_has_token "$etc_cmdline" "$token" && return 0
-    if command -v grubby >/dev/null 2>&1; then
-        if grubby --info=ALL 2>/dev/null | grep -qw -- "$token"; then
-            return 0
-        fi
-    fi
+    grub_default_has_token "$token" && return 0
     while IFS= read -r entry; do
         [[ -n "$entry" ]] || continue
         [[ -f "$entry" ]] || continue
@@ -256,7 +327,7 @@ mark_owned() {
 unmark_owned() {
     local token=$1 tmp
     [[ -f "$owned_file" ]] || return 0
-    tmp=$(mktemp)
+    tmp=$(mktemp_beside "$owned_file")
     awk -v tok="$token" '$1 != tok { print }' "$owned_file" > "$tmp"
     if [[ -s "$tmp" ]]; then
         atomic_replace "$owned_file" "$tmp"
@@ -282,24 +353,26 @@ for token in "${tokens[@]}"; do
             fi
         fi
         append_token_to_file "$etc_cmdline" "$token"
-        if ! grubby_update apply "$token" "$only_version"; then
-            while IFS= read -r entry; do
-                [[ -n "$entry" ]] || continue
-                update_bls_entry "$entry" apply "$token"
-            done < <(bls_entries "$only_version")
+        # Only for tokens this package owns: one the administrator already
+        # manages elsewhere is theirs to keep in or out of /etc/default/grub.
+        if is_owned "$token"; then
+            update_grub_default apply "$token"
         fi
+        while IFS= read -r entry; do
+            [[ -n "$entry" ]] || continue
+            update_bls_entry "$entry" apply "$token"
+        done < <(bls_entries "$only_version")
     else
         if ! is_owned "$token"; then
             log "not removing $token (not introduced by this package)"
             continue
         fi
         remove_token_from_file "$etc_cmdline" "$token"
-        if ! grubby_update remove "$token" "$only_version"; then
-            while IFS= read -r entry; do
-                [[ -n "$entry" ]] || continue
-                update_bls_entry "$entry" remove "$token"
-            done < <(bls_entries "$only_version")
-        fi
+        update_grub_default remove "$token"
+        while IFS= read -r entry; do
+            [[ -n "$entry" ]] || continue
+            update_bls_entry "$entry" remove "$token"
+        done < <(bls_entries "$only_version")
         unmark_owned "$token"
     fi
     log "$command $token"

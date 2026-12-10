@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Make ALSA UCM find the Dragon Q8B profile whatever the sound card's long
+# name turns out to be.
+#
+# alsa-lib opens ucm2/conf.d/sc8280xp/<card long name>.conf first and falls
+# back to Fedora's sc8280xp.conf, which only knows the ThinkPad X13s. The long
+# name is built by the kernel from the firmware's DMI strings (vendor, product,
+# version, board), so it cannot be known when the package is built. The
+# package ships the likely names; this helper adds a symlink for the actual
+# one when it is none of them.
+set -Eeuo pipefail
+
+ucm_dir=${DRAGON_Q8B_UCM_DIR:-/usr/share/alsa/ucm2/conf.d/sc8280xp}
+cards=${DRAGON_Q8B_ASOUND_CARDS:-/proc/asound/cards}
+profile=RadxaComputerCo.Ltd.-RadxaDragonQ8B.conf
+card_name=SC8280XP-Radxa-Dragon-Q8B
+
+log() { printf '[dragon-q8b-ucm] %s\n' "$*" >&2; }
+
+[[ -r "$cards" ]] || exit 0
+[[ -f "$ucm_dir/$profile" ]] || { log "missing $ucm_dir/$profile"; exit 0; }
+
+# /proc/asound/cards:
+#  0 [SC8280XPRadxaDr]: sc8280xp - SC8280XP-Radxa-Dragon-Q8B
+#                       <long name>
+long_name=$(awk -v want="$card_name" '
+    found { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print; exit }
+    /^[[:space:]]*[0-9]+[[:space:]]+\[/ {
+        line = $0
+        sub(/^[^:]*:[[:space:]]*/, "", line)
+        if (line == "sc8280xp - " want) found = 1
+    }
+' "$cards")
+[[ -n "$long_name" ]] || exit 0
+
+if [[ "${1:-}" == --print ]]; then
+    printf '%s\n' "$long_name"
+    exit 0
+fi
+
+# The kernel reduces DMI strings to letters, digits, "." and "_", joined by "-".
+if [[ ! "$long_name" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; then
+    log "sound card long name is not usable as a file name: $long_name"
+    exit 0
+fi
+
+link="$ucm_dir/$long_name.conf"
+if [[ -e "$link" ]]; then
+    exit 0
+fi
+if ln -s "$profile" "$link" 2>/dev/null; then
+    log "linked UCM profile for sound card \"$long_name\"; restart the audio session (or reboot) to load it"
+else
+    log "could not create $link (read-only /usr?); audio needs a UCM profile named after \"$long_name\""
+fi
+exit 0

@@ -55,13 +55,24 @@ if [[ "$rebuild_firmware" -eq 1 && -n "$firmware_srpm" ]]; then
     rpmbuild --rebuild --define "_topdir $topdir" "$firmware_srpm"
     fw_rpm=$(find "$topdir/RPMS" -type f -name 'dragon-q8b-firmware-*.rpm' ! -name '*.src.rpm' -print -quit)
     [[ -n "$fw_rpm" ]] || { echo "firmware rebuild produced no binary RPM" >&2; exit 1; }
-    rpm -qpl "$fw_rpm" | grep -Fxq '/usr/lib/firmware/qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn'
-    rpm -qpl "$fw_rpm" | grep -Fxq '/usr/lib/firmware/qcom/sc8280xp/qccdsp8280.mbn'
-    rpm -qpl "$fw_rpm" | grep -Fxq '/usr/lib/firmware/qcom/sc8280xp/qupv3fw.elf'
-    rpm -qpl "$fw_rpm" | grep -Fxq '/usr/lib/firmware/qcom/vpu/vpu20_p4_gen2_s6.mbn'
-    rpm -qpl "$fw_rpm" | grep -q '/usr/share/qcom/sc8280xp/radxa/dragon-q8b/dsp'
-    if rpm -qpl "$fw_rpm" | grep -Eq 'qcdxkmsuc8280\.mbn|LENOVO/21BX'; then
+    fw_files=$(rpm -qpl "$fw_rpm")
+    for required in \
+        /usr/lib/firmware/qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn \
+        /usr/lib/firmware/qcom/sc8280xp/qccdsp8280.mbn \
+        /usr/lib/firmware/qcom/sc8280xp/qupv3fw.elf \
+        /usr/share/qcom/sc8280xp/radxa/dragon-q8b/dsp; do
+        grep -Fxq "$required" <<<"$fw_files" || {
+            echo "firmware RPM is missing $required" >&2
+            exit 1
+        }
+    done
+    if grep -Eq 'qcdxkmsuc8280\.mbn|LENOVO/21BX' <<<"$fw_files"; then
         echo "firmware RPM must not own Fedora qcom-firmware GPU ZAP paths" >&2
+        exit 1
+    fi
+    # Fedora qcom-firmware ships these; an uncompressed copy would shadow it.
+    if grep -Eq '/qcom/vpu/|-tplg\.bin$' <<<"$fw_files"; then
+        echo "firmware RPM must not shadow Fedora qcom-firmware VPU/topology blobs" >&2
         exit 1
     fi
     echo "validated rebuilt firmware RPM $(basename "$fw_rpm")"

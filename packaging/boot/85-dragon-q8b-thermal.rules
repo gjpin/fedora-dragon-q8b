@@ -1,0 +1,4 @@
+# Thermal zones can register after dragon-q8b-thermal.service has run (their
+# drivers load late). Apply the governor from /etc/dragon-q8b/thermal.conf to
+# each zone as it appears.
+ACTION=="add", SUBSYSTEM=="thermal", KERNEL=="thermal_zone*", RUN+="/usr/libexec/dragon-q8b-thermal --apply-config --quiet --zone %k"

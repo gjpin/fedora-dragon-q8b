@@ -16,18 +16,28 @@ done
 source "$env_file"
 
 lock="$repo_root/packaging/inputs.lock"
+# awk with ENVIRON, not sed: values such as download URLs may contain the
+# sed delimiter or "&".
 replace() {
     local key=$1 value=$2
-    if grep -q "^${key}:" "$lock"; then
-        sed -i "s#^${key}:.*#${key}: \"${value}\"#" "$lock"
-    else
-        printf '%s: "%s"\n' "$key" "$value" >> "$lock"
-    fi
+    LOCK_KEY=$key LOCK_VALUE=$value awk '
+        index($0, ENVIRON["LOCK_KEY"] ":") == 1 {
+            print ENVIRON["LOCK_KEY"] ": \"" ENVIRON["LOCK_VALUE"] "\""
+            found = 1
+            next
+        }
+        {print}
+        END {if (!found) print ENVIRON["LOCK_KEY"] ": \"" ENVIRON["LOCK_VALUE"] "\""}
+    ' "$lock" > "$lock.tmp"
+    mv "$lock.tmp" "$lock"
 }
 
-replace radxa_kernel_ref "$RADXA_KERNEL_REF"
-replace radxa_kernel_dts_path "vendor/radxa/kernel/sc8280xp-radxa-dragon-q8b.dts"
-replace radxa_kernel_dts_sha256 "$RADXA_KERNEL_DTS_SHA256"
+# FastRPC comes from Fedora and the Q8B DTS from the Armbian queue; drop keys
+# left by older lock files.
+sed -i -e '/^fastrpc_/d' -e '/^radxa_kernel_/d' "$lock"
+replace fedora_release "$FEDORA_RELEASE"
+replace fedora_kernel_commit "$FEDORA_KERNEL_COMMIT"
+replace fedora_kernel_version "$FEDORA_KERNEL_VERSION"
 replace radxa_firmware_ref "$RADXA_FIRMWARE_REF"
 replace radxa_overlays_ref "$RADXA_OVERLAYS_REF"
 replace radxa_firmware_archive "vendor/radxa/firmware/radxa-firmware-${RADXA_FIRMWARE_REF}.tar.gz"
@@ -39,11 +49,6 @@ replace alsa_ucm_archive "vendor/radxa/alsa/${ALSA_UCM_ARCHIVE:-alsa-ucm-conf-${
 replace alsa_ucm_archive_sha256 "$ALSA_UCM_ARCHIVE_SHA256"
 replace armbian_ref "$ARMBIAN_REF"
 replace patch_manifest_sha256 "$PATCH_MANIFEST_SHA256"
-replace fastrpc_ref "${FASTRPC_REF}"
-replace fastrpc_tag "${FASTRPC_TAG:-v${FASTRPC_VERSION}}"
-replace fastrpc_version "${FASTRPC_VERSION}"
-replace fastrpc_archive "${FASTRPC_ARCHIVE:-vendor/qualcomm/fastrpc/fastrpc-${FASTRPC_VERSION}.tar.gz}"
-replace fastrpc_archive_sha256 "${FASTRPC_ARCHIVE_SHA256}"
 replace qairt_version "$QAIRT_VERSION"
 replace qairt_download_url "$QAIRT_DOWNLOAD_URL"
 replace qairt_archive_sha256 "$QAIRT_ARCHIVE_SHA256"

@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Alex Elder <elder@riscstar.com>
-Date: Thu, 4 Jun 2026 20:00:19 -0500
+Date: Tue, 2 Dec 2025 13:02:00 +0000
 Subject: gpio: tc956x: add TC956x/QPS615 support
 
 Toshiba TC956x is an Ethernet-AVB/TSN bridge and is essentially
@@ -10,26 +10,30 @@ endpoint functions.  The PCIe function driver creates an auxiliary
 device for the GPIO block, and that device gets bound to this auxiliary
 device driver.
 
-This driver is implemented using the generic regmap-based GPIO driver.
-
 Co-developed-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Daniel Thompson <daniel@riscstar.com>
 Signed-off-by: Alex Elder <elder@riscstar.com>
+(cherry picked from commit 7efff71025a20a282b65003c91421a92a9b463a9)
+[SuperKali: ported from radxa/kernel linux-7.0.11, fix the binding path in
+ MAINTAINERS and drop the MODULE_ALIAS the device table already covers]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
- MAINTAINERS                |   1 +
+ MAINTAINERS                |   3 +-
  drivers/gpio/Kconfig       |  12 +
  drivers/gpio/Makefile      |   1 +
- drivers/gpio/gpio-tc956x.c | 130 ++++++++++
- 4 files changed, 144 insertions(+)
+ drivers/gpio/gpio-tc956x.c | 129 ++++++++++
+ 4 files changed, 144 insertions(+), 1 deletion(-)
 
 diff --git a/MAINTAINERS b/MAINTAINERS
 index 111111111111..222222222222 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -27037,6 +27037,7 @@ M:	Alex Elder <elder@kernel.org>
+@@ -27688,7 +27688,8 @@ TOSHIBA TC956X/QUALCOMM QPS615 DWMAC ETHERNET DRIVER
+ M:	Alex Elder <elder@kernel.org>
  M:	Daniel Thompson <danielt@kernel.org>
  S:	Maintained
- F:	Documentation/devicetree/bindings/net/toshiba,tc956x-dwmac.yaml
+-F:	Documentation/devicetree/bindings/net/toshiba,tc956x-dwmac.yaml
++F:	Documentation/devicetree/bindings/net/toshiba,tc9564-dwmac.yaml
 +F:	drivers/gpio/gpio-tc956x.c
  F:	drivers/misc/tc956x_pci.c
  
@@ -38,7 +42,7 @@ diff --git a/drivers/gpio/Kconfig b/drivers/gpio/Kconfig
 index 111111111111..222222222222 100644
 --- a/drivers/gpio/Kconfig
 +++ b/drivers/gpio/Kconfig
-@@ -743,6 +743,18 @@ config GPIO_TB10X
+@@ -773,6 +773,18 @@ config GPIO_TB10X
  	select GPIO_GENERIC
  	select GENERIC_IRQ_CHIP
  
@@ -61,7 +65,7 @@ diff --git a/drivers/gpio/Makefile b/drivers/gpio/Makefile
 index 111111111111..222222222222 100644
 --- a/drivers/gpio/Makefile
 +++ b/drivers/gpio/Makefile
-@@ -178,6 +178,7 @@ obj-$(CONFIG_GPIO_SYSCON)		+= gpio-syscon.o
+@@ -182,6 +182,7 @@ obj-$(CONFIG_GPIO_SYSCON)		+= gpio-syscon.o
  obj-$(CONFIG_GPIO_TANGIER)		+= gpio-tangier.o
  obj-$(CONFIG_GPIO_TB10X)		+= gpio-tb10x.o
  obj-$(CONFIG_GPIO_TC3589X)		+= gpio-tc3589x.o
@@ -74,7 +78,7 @@ new file mode 100644
 index 000000000000..111111111111
 --- /dev/null
 +++ b/drivers/gpio/gpio-tc956x.c
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,129 @@
 +// SPDX-License-Identifier: GPL-2.0
 +
 +/*
@@ -204,7 +208,6 @@ index 000000000000..111111111111
 +
 +MODULE_DESCRIPTION("Toshiba TC956X PCIe GPIO Driver");
 +MODULE_LICENSE("GPL");
-+MODULE_ALIAS("auxiliary:" DRIVER_NAME);
 -- 
 Armbian
 

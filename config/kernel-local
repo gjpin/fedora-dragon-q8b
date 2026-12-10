@@ -1,14 +1,26 @@
 # Dragon Q8B / SC8280XP fragment for Fedora's kernel-local.
-# Only symbols that Fedora aarch64 does not already set. Fedora's config
-# merger fails the build if a symbol is unknown in this release.
+# Symbols introduced by the Armbian queue (Fedora's config merger fails the
+# build when a new symbol is left unset) and deliberate overrides of Fedora's
+# aarch64 defaults. Unknown symbols also fail the build, so drop entries when
+# the patch that adds them is excluded.
 
 # Device-tree overlay support for fdtoverlay-merged Q8B DTBs.
 CONFIG_OF_OVERLAY=y
 
-# TC956x / QPS615 (Armbian queue). Not in stock Fedora aarch64.
+# TC956x / QPS615 10GbE PCIe switch (Armbian queue). Not in stock Fedora.
 CONFIG_GPIO_TC956X=m
 CONFIG_TOSHIBA_TC956X_PCI=m
 CONFIG_DWMAC_TC956X=m
 
+# Qualcomm SCM storage and QSEE TPM (Armbian queue). Not in stock Fedora.
+CONFIG_MTD_QCOM_SCM_STORAGE=m
+CONFIG_TCG_QCOM_TPM_QSEE=m
+
 # Iris video codec used by the Q8B DTS.
 CONFIG_VIDEO_QCOM_IRIS=m
+
+# Q8B RTC (st,m41t11 on I2C, rtc-ds1307 driver). Built in so it registers
+# before systemd-journald starts instead of journald using a fallback
+# timestamp. Fedora builds it as a module. I2C and I2C_QCOM_GENI are already
+# built in on Fedora aarch64. https://github.com/gjpin/fedora-dragon-q8b/issues/1
+CONFIG_RTC_DRV_DS1307=y

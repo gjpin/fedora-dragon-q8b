@@ -12,7 +12,7 @@ meta-packages are submitted.
 
 Options:
   --project OWNER/PROJECT  COPR project path (required)
-  --chroot CHROOT          Target COPR chroot, e.g. fedora-44-aarch64 (required)
+  --chroot CHROOT          Target COPR chroot, e.g. fedora-45-aarch64 (required)
   --srpm-dir DIR           Directory containing .src.rpm files (required)
   --force                  Force submitting builds even if already present in COPR
   -h, --help               Show this help message
@@ -249,7 +249,10 @@ PYEOF
 
 : > "$srpm_dir/copr-builds.env"
 core_ids=()
-for name in kernel dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm fastrpc dragon-q8b-qnn; do
+# dragon-q8b-firmware must finish before dragon-q8b-fastrpc and dragon-q8b-qnn
+# can be installed, but COPR resolves BuildRequires only, and none of these
+# BuildRequire each other, so they are submitted together.
+for name in kernel dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc dragon-q8b-qnn; do
     if [[ -n "${srpms[$name]:-}" ]]; then
         id=$(submit "$name")
         if [[ -n "$id" ]]; then

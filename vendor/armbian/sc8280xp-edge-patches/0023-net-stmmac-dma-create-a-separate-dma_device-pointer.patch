@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Alex Elder <elder@riscstar.com>
-Date: Thu, 4 Jun 2026 20:00:13 -0500
+Date: Mon, 27 Apr 2026 19:43:16 -0500
 Subject: net: stmmac: dma: create a separate dma_device pointer
 
 The Toshiba TC956x Ethernet bridge chip is an Ethernet AVN/TSN bridge
@@ -28,6 +28,10 @@ the plat_stmmacenet_data field is NULL, the "normal" device pointer is
 assigned as the dma_device pointer instead (preserving existing behavior).
 
 Signed-off-by: Alex Elder <elder@riscstar.com>
+(cherry picked from commit bd35baf53330fe3922c9cbe06716c9ae7b0b0366)
+[SuperKali: ported from radxa/kernel linux-7.0.11]
+[SuperKali: adapted to Linux 7.3]
+Signed-off-by: SuperKali <hello@superkali.me>
 ---
  drivers/net/ethernet/stmicro/stmmac/chain_mode.c  | 12 +-
  drivers/net/ethernet/stmicro/stmmac/ring_mode.c   | 12 +-
@@ -41,20 +45,20 @@ diff --git a/drivers/net/ethernet/stmicro/stmmac/chain_mode.c b/drivers/net/ethe
 index 111111111111..222222222222 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/chain_mode.c
 +++ b/drivers/net/ethernet/stmicro/stmmac/chain_mode.c
-@@ -34,10 +34,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
+@@ -35,10 +35,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
  	buf_len = min_t(unsigned int, nopaged_len, bmax);
  	len = nopaged_len - buf_len;
  
 -	des2 = dma_map_single(priv->device, skb->data,
 +	des2 = dma_map_single(priv->dma_device, skb->data,
  			      buf_len, DMA_TO_DEVICE);
- 	desc->des2 = cpu_to_le32(des2);
+ 	desc->des2 = cpu_to_le32(lower_32_bits(des2));
 -	if (dma_mapping_error(priv->device, des2))
 +	if (dma_mapping_error(priv->dma_device, des2))
  		return -1;
  	tx_q->tx_skbuff_dma[entry].buf = des2;
  	tx_q->tx_skbuff_dma[entry].len = buf_len;
-@@ -51,11 +51,11 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
+@@ -52,11 +52,11 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
  		desc = tx_q->dma_tx + entry;
  
  		if (len > bmax) {
@@ -62,13 +66,13 @@ index 111111111111..222222222222 100644
 +			des2 = dma_map_single(priv->dma_device,
  					      (skb->data + bmax * i),
  					      bmax, DMA_TO_DEVICE);
- 			desc->des2 = cpu_to_le32(des2);
+ 			desc->des2 = cpu_to_le32(lower_32_bits(des2));
 -			if (dma_mapping_error(priv->device, des2))
 +			if (dma_mapping_error(priv->dma_device, des2))
  				return -1;
  			tx_q->tx_skbuff_dma[entry].buf = des2;
  			tx_q->tx_skbuff_dma[entry].len = bmax;
-@@ -64,11 +64,11 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
+@@ -65,11 +65,11 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
  			len -= bmax;
  			i++;
  		} else {
@@ -76,7 +80,7 @@ index 111111111111..222222222222 100644
 +			des2 = dma_map_single(priv->dma_device,
  					      (skb->data + bmax * i), len,
  					      DMA_TO_DEVICE);
- 			desc->des2 = cpu_to_le32(des2);
+ 			desc->des2 = cpu_to_le32(lower_32_bits(des2));
 -			if (dma_mapping_error(priv->device, des2))
 +			if (dma_mapping_error(priv->dma_device, des2))
  				return -1;
@@ -86,40 +90,40 @@ diff --git a/drivers/net/ethernet/stmicro/stmmac/ring_mode.c b/drivers/net/ether
 index 111111111111..222222222222 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/ring_mode.c
 +++ b/drivers/net/ethernet/stmicro/stmmac/ring_mode.c
-@@ -37,10 +37,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
+@@ -38,10 +38,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
  
  	if (nopaged_len > BUF_SIZE_8KiB) {
  
 -		des2 = dma_map_single(priv->device, skb->data, bmax,
 +		des2 = dma_map_single(priv->dma_device, skb->data, bmax,
  				      DMA_TO_DEVICE);
- 		desc->des2 = cpu_to_le32(des2);
+ 		desc->des2 = cpu_to_le32(lower_32_bits(des2));
 -		if (dma_mapping_error(priv->device, des2))
 +		if (dma_mapping_error(priv->dma_device, des2))
  			return -1;
  
  		tx_q->tx_skbuff_dma[entry].buf = des2;
-@@ -58,10 +58,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
+@@ -59,10 +59,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
  		else
  			desc = tx_q->dma_tx + entry;
  
 -		des2 = dma_map_single(priv->device, skb->data + bmax, len,
 +		des2 = dma_map_single(priv->dma_device, skb->data + bmax, len,
  				      DMA_TO_DEVICE);
- 		desc->des2 = cpu_to_le32(des2);
+ 		desc->des2 = cpu_to_le32(lower_32_bits(des2));
 -		if (dma_mapping_error(priv->device, des2))
 +		if (dma_mapping_error(priv->dma_device, des2))
  			return -1;
  		tx_q->tx_skbuff_dma[entry].buf = des2;
  		tx_q->tx_skbuff_dma[entry].len = len;
-@@ -72,10 +72,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
+@@ -73,10 +73,10 @@ static int jumbo_frm(struct stmmac_tx_queue *tx_q, struct sk_buff *skb,
  				STMMAC_RING_MODE, 1, !skb_is_nonlinear(skb),
  				skb->len);
  	} else {
 -		des2 = dma_map_single(priv->device, skb->data,
 +		des2 = dma_map_single(priv->dma_device, skb->data,
  				      nopaged_len, DMA_TO_DEVICE);
- 		desc->des2 = cpu_to_le32(des2);
+ 		desc->des2 = cpu_to_le32(lower_32_bits(des2));
 -		if (dma_mapping_error(priv->device, des2))
 +		if (dma_mapping_error(priv->dma_device, des2))
  			return -1;
@@ -129,7 +133,7 @@ diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac.h b/drivers/net/ethernet
 index 111111111111..222222222222 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/stmmac.h
 +++ b/drivers/net/ethernet/stmicro/stmmac/stmmac.h
-@@ -278,6 +278,7 @@ struct stmmac_priv {
+@@ -277,6 +277,7 @@ struct stmmac_priv {
  	void __iomem *ioaddr;
  	struct net_device *dev;
  	struct device *device;
@@ -141,7 +145,7 @@ diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c b/drivers/net/eth
 index 111111111111..222222222222 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
 +++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
-@@ -1730,12 +1730,12 @@ static void stmmac_free_tx_buffer(struct stmmac_priv *priv,
+@@ -1724,12 +1724,12 @@ static void stmmac_free_tx_buffer(struct stmmac_priv *priv,
  	if (tx_q->tx_skbuff_dma[i].buf &&
  	    tx_q->tx_skbuff_dma[i].buf_type != STMMAC_TXBUF_T_XDP_TX) {
  		if (tx_q->tx_skbuff_dma[i].map_as_page)
@@ -156,7 +160,7 @@ index 111111111111..222222222222 100644
  					 tx_q->tx_skbuff_dma[i].buf,
  					 tx_q->tx_skbuff_dma[i].len,
  					 DMA_TO_DEVICE);
-@@ -2166,7 +2166,7 @@ static void __free_dma_rx_desc_resources(struct stmmac_priv *priv,
+@@ -2162,7 +2162,7 @@ static void __free_dma_rx_desc_resources(struct stmmac_priv *priv,
  
  	size = stmmac_get_rx_desc_size(priv) * dma_conf->dma_rx_size;
  
@@ -165,7 +169,7 @@ index 111111111111..222222222222 100644
  
  	if (xdp_rxq_info_is_reg(&rx_q->xdp_rxq))
  		xdp_rxq_info_unreg(&rx_q->xdp_rxq);
-@@ -2214,7 +2214,7 @@ static void __free_dma_tx_desc_resources(struct stmmac_priv *priv,
+@@ -2210,7 +2210,7 @@ static void __free_dma_tx_desc_resources(struct stmmac_priv *priv,
  
  	size = stmmac_get_tx_desc_size(priv, tx_q) * dma_conf->dma_tx_size;
  
@@ -174,7 +178,7 @@ index 111111111111..222222222222 100644
  
  	kfree(tx_q->tx_skbuff_dma);
  	kfree(tx_q->tx_skbuff);
-@@ -2266,8 +2266,8 @@ static int __alloc_dma_rx_desc_resources(struct stmmac_priv *priv,
+@@ -2262,8 +2262,8 @@ static int __alloc_dma_rx_desc_resources(struct stmmac_priv *priv,
  	pp_params.flags = PP_FLAG_DMA_MAP | PP_FLAG_DMA_SYNC_DEV;
  	pp_params.pool_size = dma_conf->dma_rx_size;
  	pp_params.order = order_base_2(num_pages);
@@ -183,9 +187,9 @@ index 111111111111..222222222222 100644
 +	pp_params.nid = dev_to_node(priv->dma_device);
 +	pp_params.dev = priv->dma_device;
  	pp_params.dma_dir = xdp_prog ? DMA_BIDIRECTIONAL : DMA_FROM_DEVICE;
- 	pp_params.offset = stmmac_rx_offset(priv);
- 	pp_params.max_len = dma_conf->dma_buf_sz;
-@@ -2290,7 +2290,7 @@ static int __alloc_dma_rx_desc_resources(struct stmmac_priv *priv,
+ 	pp_params.offset = 0;
+ 	pp_params.max_len = dma_conf->dma_buf_sz + stmmac_rx_offset(priv);
+@@ -2281,7 +2281,7 @@ static int __alloc_dma_rx_desc_resources(struct stmmac_priv *priv,
  
  	size = stmmac_get_rx_desc_size(priv) * dma_conf->dma_rx_size;
  
@@ -194,7 +198,7 @@ index 111111111111..222222222222 100644
  				  GFP_KERNEL);
  	if (!addr)
  		return -ENOMEM;
-@@ -2369,7 +2369,7 @@ static int __alloc_dma_tx_desc_resources(struct stmmac_priv *priv,
+@@ -2360,7 +2360,7 @@ static int __alloc_dma_tx_desc_resources(struct stmmac_priv *priv,
  
  	size = stmmac_get_tx_desc_size(priv, tx_q) * dma_conf->dma_tx_size;
  
@@ -203,7 +207,7 @@ index 111111111111..222222222222 100644
  				  &tx_q->dma_tx_phy, GFP_KERNEL);
  	if (!addr)
  		return -ENOMEM;
-@@ -2898,12 +2898,12 @@ static int stmmac_tx_clean(struct stmmac_priv *priv, int budget, u32 queue,
+@@ -2896,12 +2896,12 @@ static int stmmac_tx_clean(struct stmmac_priv *priv, int budget, u32 queue,
  		if (likely(tx_q->tx_skbuff_dma[entry].buf &&
  			   tx_q->tx_skbuff_dma[entry].buf_type != STMMAC_TXBUF_T_XDP_TX)) {
  			if (tx_q->tx_skbuff_dma[entry].map_as_page)
@@ -218,7 +222,7 @@ index 111111111111..222222222222 100644
  						 tx_q->tx_skbuff_dma[entry].buf,
  						 tx_q->tx_skbuff_dma[entry].len,
  						 DMA_TO_DEVICE);
-@@ -4569,9 +4569,9 @@ static netdev_tx_t stmmac_tso_xmit(struct sk_buff *skb, struct net_device *dev)
+@@ -4599,9 +4599,9 @@ static netdev_tx_t stmmac_tso_xmit(struct sk_buff *skb, struct net_device *dev)
  	first = desc;
  
  	/* first descriptor: fill Headers on Buf1 */
@@ -227,10 +231,10 @@ index 111111111111..222222222222 100644
  			     DMA_TO_DEVICE);
 -	if (dma_mapping_error(priv->device, des))
 +	if (dma_mapping_error(priv->dma_device, des))
- 		goto dma_map_err;
+ 		goto error;
  
  	stmmac_set_desc_addr(priv, first, des);
-@@ -4597,10 +4597,10 @@ static netdev_tx_t stmmac_tso_xmit(struct sk_buff *skb, struct net_device *dev)
+@@ -4626,10 +4626,10 @@ static netdev_tx_t stmmac_tso_xmit(struct sk_buff *skb, struct net_device *dev)
  	for (i = 0; i < nfrags; i++) {
  		const skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
  
@@ -240,10 +244,10 @@ index 111111111111..222222222222 100644
  				       DMA_TO_DEVICE);
 -		if (dma_mapping_error(priv->device, des))
 +		if (dma_mapping_error(priv->dma_device, des))
- 			goto dma_map_err;
+ 			goto error_dma_unmap;
  
- 		stmmac_tso_allocator(priv, des, skb_frag_size(frag),
-@@ -4825,9 +4825,9 @@ static netdev_tx_t stmmac_xmit(struct sk_buff *skb, struct net_device *dev)
+ 		stmmac_tso_allocator(priv, &entry, des, skb_frag_size(frag),
+@@ -4868,9 +4868,9 @@ static netdev_tx_t stmmac_xmit(struct sk_buff *skb, struct net_device *dev)
  	} else {
  		bool last_segment = (nfrags == 0);
  
@@ -255,7 +259,7 @@ index 111111111111..222222222222 100644
  			goto dma_map_err;
  
  		stmmac_set_tx_skb_dma_entry(tx_q, first_entry, dma_addr,
-@@ -4876,9 +4876,9 @@ static netdev_tx_t stmmac_xmit(struct sk_buff *skb, struct net_device *dev)
+@@ -4919,9 +4919,9 @@ static netdev_tx_t stmmac_xmit(struct sk_buff *skb, struct net_device *dev)
  
  		desc = stmmac_get_tx_desc(priv, tx_q, entry);
  
@@ -268,7 +272,7 @@ index 111111111111..222222222222 100644
  			goto dma_map_err; /* should reuse desc w/o issues */
  
  		stmmac_set_tx_skb_dma_entry(tx_q, entry, dma_addr, frag_size,
-@@ -5188,9 +5188,9 @@ static int stmmac_xdp_xmit_xdpf(struct stmmac_priv *priv, int queue,
+@@ -5235,9 +5235,9 @@ static int stmmac_xdp_xmit_xdpf(struct stmmac_priv *priv, int queue,
  
  	tx_desc = stmmac_get_tx_desc(priv, tx_q, entry);
  	if (dma_map) {
@@ -280,7 +284,7 @@ index 111111111111..222222222222 100644
  			return STMMAC_XDP_CONSUMED;
  
  		buf_type = STMMAC_TXBUF_T_XDP_NDO;
-@@ -5199,7 +5199,7 @@ static int stmmac_xdp_xmit_xdpf(struct stmmac_priv *priv, int queue,
+@@ -5246,7 +5246,7 @@ static int stmmac_xdp_xmit_xdpf(struct stmmac_priv *priv, int queue,
  
  		dma_addr = page_pool_get_dma_addr(page) + sizeof(*xdpf) +
  			   xdpf->headroom;
@@ -289,16 +293,16 @@ index 111111111111..222222222222 100644
  					   xdpf->len, DMA_BIDIRECTIONAL);
  
  		buf_type = STMMAC_TXBUF_T_XDP_TX;
-@@ -5786,7 +5786,7 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit, u32 queue)
- 		if (!skb) {
- 			unsigned int pre_len, sync_len;
+@@ -5835,7 +5835,7 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit, u32 queue)
+ 			/* Each frame starts here: reset the FCS handling */
+ 			fcs_stripped = false;
  
 -			dma_sync_single_for_cpu(priv->device, buf->addr,
 +			dma_sync_single_for_cpu(priv->dma_device, buf->addr,
  						buf1_len, dma_dir);
  			net_prefetch(page_address(buf->page) +
  				     buf->page_offset);
-@@ -5865,7 +5865,7 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit, u32 queue)
+@@ -5920,7 +5920,7 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit, u32 queue)
  			skb_mark_for_recycle(skb);
  			buf->page = NULL;
  		} else if (buf1_len) {
@@ -307,7 +311,7 @@ index 111111111111..222222222222 100644
  						buf1_len, dma_dir);
  			skb_add_rx_frag(skb, skb_shinfo(skb)->nr_frags,
  					buf->page, buf->page_offset, buf1_len,
-@@ -5874,7 +5874,7 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit, u32 queue)
+@@ -5929,7 +5929,7 @@ static int stmmac_rx(struct stmmac_priv *priv, int limit, u32 queue)
  		}
  
  		if (buf2_len) {
@@ -316,7 +320,7 @@ index 111111111111..222222222222 100644
  						buf2_len, dma_dir);
  			skb_add_rx_frag(skb, skb_shinfo(skb)->nr_frags,
  					buf->sec_page, 0, buf2_len,
-@@ -7815,6 +7815,7 @@ static int __stmmac_dvr_probe(struct device *device,
+@@ -7869,6 +7869,7 @@ static int __stmmac_dvr_probe(struct device *device,
  
  	priv = netdev_priv(ndev);
  	priv->device = device;
@@ -324,7 +328,7 @@ index 111111111111..222222222222 100644
  	priv->dev = ndev;
  
  	for (i = 0; i < MTL_MAX_RX_QUEUES; i++)
-@@ -7943,8 +7944,8 @@ static int __stmmac_dvr_probe(struct device *device,
+@@ -8000,8 +8001,8 @@ static int __stmmac_dvr_probe(struct device *device,
  		priv->dma_cap.host_dma_width = priv->dma_cap.addr64;
  
  	if (priv->dma_cap.host_dma_width) {
@@ -335,7 +339,7 @@ index 111111111111..222222222222 100644
  		if (!ret) {
  			dev_info(priv->device, "Using %d/%d bits DMA host/device width\n",
  				 priv->dma_cap.host_dma_width, priv->dma_cap.addr64);
-@@ -7956,7 +7957,8 @@ static int __stmmac_dvr_probe(struct device *device,
+@@ -8013,7 +8014,8 @@ static int __stmmac_dvr_probe(struct device *device,
  			if (IS_ENABLED(CONFIG_ARCH_DMA_ADDR_T_64BIT))
  				priv->plat->dma_cfg->eame = true;
  		} else {
