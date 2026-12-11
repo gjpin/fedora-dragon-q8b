@@ -135,6 +135,27 @@ Fedora's existing command line: to every boot entry, to an existing
 `/etc/kernel/cmdline`, and to `GRUB_CMDLINE_LINUX` in `/etc/default/grub` so
 that `grub2-mkconfig` keeps them.
 
+The Q8B kernel boots with the board DTB from this queue, which
+`dragon-q8b-boot` installs as `/boot/dtb-<version>/` and names in the
+`devicetree` line of the kernel's boot entry. Two details make that work on
+Radxa's UEFI with Fedora's GRUB:
+
+- Fedora's GRUB stops reading a boot entry at its first blank line, and
+  kernel-install ends entries with one, so the `devicetree` line goes right
+  after the `initrd` line. Below the blank line GRUB ignores it and the kernel
+  gets the firmware's built-in DT (`/chosen/radxa,dtb-builtin`).
+- With UEFI Device Tree Loading and Device Tree Auto Fixup enabled (the
+  defaults, and what Radxa's Fedora guide uses), the firmware rewrites the DTB
+  GRUB installs with its Third-party OS Compatibility workarounds: it adds the
+  `lenovo,thinkpad-x13s` compatible, shrinks the PCIe windows and deletes the
+  QPS615 nodes the onboard Ethernet needs. It skips a DTB whose `/chosen`
+  already has `radxa,dtb-fixup-applied`, so the installed Q8B DTB carries that
+  marker. Keep both UEFI settings enabled: stock fallback kernels have no
+  `devicetree` line and boot on the firmware's DT with its workarounds.
+
+`scripts/validate-runtime.sh` checks that the running device tree is the
+installed Q8B DTB, not the firmware's.
+
 ## QEMU End-to-End Testing
 
 You can run the full QEMU aarch64 E2E validation test locally against a COPR repository or a local directory of RPM packages:

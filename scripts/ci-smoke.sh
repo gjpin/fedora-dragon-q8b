@@ -212,6 +212,33 @@ grep -Fxq 'GRUB_CMDLINE_LINUX="a $(echo b)" # note' "$grub_default"
 q8b_cmdline remove 2>/dev/null
 rm -f "$cmdline_tokens" "$cmdline_file" "$cmdline_owned" "$grub_default"
 
+# refresh-boot: Fedora's GRUB stops reading a BLS entry at its first blank
+# line, so the devicetree line must sit before it (after initrd), exactly once.
+# The installed DTB carries the marker that keeps Radxa's UEFI from rewriting it.
+bls_root=$(mktemp -d)
+bls_kver=7.0.0-1.dragonq8b.smoke.aarch64
+bls_dtb=sc8280xp-radxa-dragon-q8b.dtb
+mkdir -p "$bls_root/usr/lib/modules/$bls_kver/dtb/qcom" "$bls_root/boot/loader/entries"
+: > "$bls_root/usr/lib/modules/$bls_kver/vmlinuz"
+printf '/dts-v1/;\n/ { compatible = "radxa,dragon-q8b", "qcom,sc8280xp"; };\n' |
+    dtc -q -I dts -O dtb -o "$bls_root/usr/lib/modules/$bls_kver/dtb/qcom/$bls_dtb" -
+bls_entry="$bls_root/boot/loader/entries/smoke-$bls_kver.conf"
+printf 'title Smoke\nversion %s\nlinux /vmlinuz-%s\ninitrd /initramfs-%s.img\noptions root=UUID=smoke\ngrub_class fedora\n\ndevicetree /stale.dtb\n' \
+    "$bls_kver" "$bls_kver" "$bls_kver" > "$bls_entry"
+DRAGON_Q8B_ROOT="$bls_root" bash packaging/boot/dragon-q8b-refresh-boot --kernel-version "$bls_kver"
+test "$(sed -n 5p "$bls_entry")" = "devicetree /dtb-$bls_kver/qcom/$bls_dtb"
+test "$(grep -c '^devicetree ' "$bls_entry")" -eq 1
+test "$(fdtget "$bls_root/boot/dtb-$bls_kver/qcom/$bls_dtb" /chosen radxa,dtb-fixup-applied)" = 1
+test "$(fdtget "$bls_root/boot/dtb-$bls_kver/qcom/$bls_dtb" / compatible)" = "radxa,dragon-q8b qcom,sc8280xp"
+cp "$bls_entry" "$bls_root/entry.before"
+DRAGON_Q8B_ROOT="$bls_root" bash packaging/boot/dragon-q8b-refresh-boot --kernel-version "$bls_kver"
+cmp -s "$bls_entry" "$bls_root/entry.before"
+# No initrd: the line follows linux.
+printf 'title Smoke\nlinux /boot/vmlinuz-%s\noptions root=UUID=smoke\n\n' "$bls_kver" > "$bls_entry"
+DRAGON_Q8B_ROOT="$bls_root" bash packaging/boot/dragon-q8b-refresh-boot --kernel-version "$bls_kver"
+test "$(sed -n 3p "$bls_entry")" = "devicetree /boot/dtb-$bls_kver/qcom/$bls_dtb"
+rm -rf "$bls_root"
+
 qnn_pkg_conf=$(mktemp)
 qnn_local_conf=$(mktemp)
 printf 'QAIRT_VERSION=9.9.9.999999\n' > "$qnn_pkg_conf"

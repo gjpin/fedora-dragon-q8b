@@ -50,6 +50,28 @@ check_running_q8b_kernel() {
         return 1
     }
 }
+# The firmware's own device tree also claims radxa,dragon-q8b, so the
+# compatible check above cannot tell it from ours. Radxa's UEFI marks its
+# built-in DT in /chosen, and its fixups add lenovo,thinkpad-x13s to the
+# compatible list; the running DT must match the installed Q8B DTB instead.
+check_q8b_dtb_in_use() {
+    local dtb want have
+    dtb="/boot/dtb-$(uname -r)/qcom/sc8280xp-radxa-dragon-q8b.dtb"
+    [[ -r "$dtb" ]] || { printf 'no Q8B DTB at %s\n' "$dtb" >&2; return 1; }
+    if [[ -e /proc/device-tree/chosen/radxa,dtb-builtin ]]; then
+        printf 'the kernel got the UEFI built-in device tree, not %s (check the devicetree line of its boot entry)\n' "$dtb" >&2
+        return 1
+    fi
+    command -v fdtget >/dev/null 2>&1 || { printf 'fdtget (dtc) is not installed\n' >&2; return 1; }
+    want=$(fdtget "$dtb" / compatible)
+    have=$(tr '\0' ' ' < /proc/device-tree/compatible)
+    have=${have% }
+    [[ "$have" == "$want" ]] || {
+        printf 'running compatible "%s" differs from %s ("%s"): UEFI Device Tree Auto Fixup rewrote it\n' \
+            "$have" "$dtb" "$want" >&2
+        return 1
+    }
+}
 # Both onboard ports are TC956x (QPS615) functions driven by dwmac-tc956x.
 check_tc956x_ethernet() {
     local iface driver count=0
@@ -88,6 +110,7 @@ check_cmdline_token() {
 
 check 'device tree identifies Radxa Dragon Q8B' check_q8b_compatible
 check 'running kernel is a Dragon Q8B kernel' check_running_q8b_kernel
+check 'the running device tree is the installed Q8B DTB' check_q8b_dtb_in_use
 check 'board kernel command-line tokens are active' check_cmdline_token
 for package in qrtr tqftpserv bluez alsa-ucm qcom-firmware pd-mapper dragon-q8b-support \
     dragon-q8b-kernel dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays \
