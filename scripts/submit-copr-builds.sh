@@ -252,7 +252,7 @@ core_ids=()
 # dragon-q8b-firmware must finish before dragon-q8b-fastrpc and dragon-q8b-qnn
 # can be installed, but COPR resolves BuildRequires only, and none of these
 # BuildRequire each other, so they are submitted together.
-for name in kernel dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc dragon-q8b-qnn; do
+for name in kernel dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc edl-ng dragon-q8b-edk2 dragon-q8b-qnn; do
     if [[ -n "${srpms[$name]:-}" ]]; then
         id=$(submit "$name")
         if [[ -n "$id" ]]; then

@@ -119,7 +119,7 @@ dependency-aware helper:
   --srpm-dir build/srpms
 ```
 
-The helper submits the kernel, firmware, boot, overlays, ALSA, FastRPC, and QNN packages
+The helper submits the kernel, firmware, boot, overlays, ALSA, FastRPC, edl-ng, EDK2, and QNN packages
 first. It waits for those builds to finish before submitting
 `dragon-q8b-kernel` and `dragon-q8b-support`.
 

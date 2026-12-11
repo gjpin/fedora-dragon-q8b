@@ -1,5 +1,7 @@
 vendor/radxa/**/*.tar.gz filter=lfs diff=lfs merge=lfs -text
 vendor/radxa/**/*.deb filter=lfs diff=lfs merge=lfs -text
+vendor/edl-ng/**/*.tar.gz filter=lfs diff=lfs merge=lfs -text
+vendor/edl-ng/**/*.tgz filter=lfs diff=lfs merge=lfs -text
 # Upstream patch bodies keep their original whitespace; do not flag them in
 # `git diff --check` (the vendor refresh workflow runs it on every refresh).
 vendor/armbian/**/*.patch -whitespace

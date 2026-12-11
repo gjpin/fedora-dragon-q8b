@@ -165,7 +165,7 @@ jobs:
             --release "$FEDORA_RELEASE" \
             --output "$RUNNER_TEMP/e2e-srpms" \
             --binary-output "$RUNNER_TEMP/e2e-rpms" \
-            --packages "dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc dragon-q8b-qnn dragon-q8b-support"
+            --packages "dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc edl-ng dragon-q8b-edk2 dragon-q8b-qnn dragon-q8b-support"
           ls -l "$RUNNER_TEMP/e2e-rpms"
       - name: Run Fedora QEMU E2E validation
         if: env.EVENT_NAME != 'pull_request'

@@ -26,6 +26,10 @@ This README is documentation only and is not checksummed.
 | Vendored files | Original source |
 | --- | --- |
 | `radxa/firmware/radxa-firmware-*.tar.gz` | [`radxa-pkg/radxa-firmware`](https://github.com/radxa-pkg/radxa-firmware/archive/11ce94cd3c889c53e7cd681a39cdf6a10bef8daf.tar.gz), commit `11ce94cd3c889c53e7cd681a39cdf6a10bef8daf` |
+| `armbian/extensions/radxa-edk2-spinor.sh` | [`armbian/build`](https://github.com/armbian/build/blob/e5cd05acd7b90c1ef8d0b206ef521220e246ab4c/extensions/radxa-edk2-spinor.sh), commit `e5cd05acd7b90c1ef8d0b206ef521220e246ab4c` |
+| `edl-ng/edl-ng-*.tar.gz` | [`strongtz/edl-ng`](https://github.com/strongtz/edl-ng/archive/refs/tags/v1.6.0.tar.gz), tag `v1.6.0` |
+| `edl-ng/nuget-packages.tgz` | Vendored NuGet dependencies of edl-ng, generated from `pkgs/edl-ng/deps.json` |
+| `radxa/edk2/edk2-qualcomm-*.tar.gz` | [`radxa-pkg/edk2-qualcomm`](https://github.com/radxa-pkg/edk2-qualcomm/archive/48835fa3de36ea80597cf39e7a41a9ddf9648f52.tar.gz), tag `0.1.0-9`, commit `48835fa3de36ea80597cf39e7a41a9ddf9648f52` |
 | `radxa/overlays/radxa-overlays-*.tar.gz` | [`radxa-pkg/radxa-overlays`](https://github.com/radxa-pkg/radxa-overlays/archive/8644ac58dfcbf7d2694398424be320f082aa64ae.tar.gz), commit `8644ac58dfcbf7d2694398424be320f082aa64ae` |
 | `radxa/alsa/alsa-ucm-conf-*.tar.gz` | [`radxa-pkg/alsa-ucm-conf` tag `1.2.16.1-radxa-5`](https://github.com/radxa-pkg/alsa-ucm-conf/releases/tag/1.2.16.1-radxa-5) git tarball with the `alsa-project/alsa-ucm-conf` submodule |
 | `armbian/sc8280xp-edge-patches/*.patch` | [`armbian/build`](https://github.com/armbian/build/tree/e5cd05acd7b90c1ef8d0b206ef521220e246ab4c/patch/kernel/archive/sc8280xp-edge), commit `e5cd05acd7b90c1ef8d0b206ef521220e246ab4c` |

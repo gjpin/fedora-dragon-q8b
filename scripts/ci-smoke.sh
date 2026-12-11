@@ -117,7 +117,7 @@ test "$(bash scripts/detect-affected-packages.sh --files config/overlays.list)" 
 test "$(bash scripts/detect-affected-packages.sh --files config/cmdline.tokens)" = "dragon-q8b-boot"
 test "$(bash scripts/detect-affected-packages.sh --files packaging/kernel-meta/dragon-q8b-kernel.spec)" = "kernel dragon-q8b-kernel"
 test "$(bash scripts/detect-affected-packages.sh --packages dragon-q8b-kernel)" = "kernel dragon-q8b-kernel"
-test "$(bash scripts/detect-affected-packages.sh --packages non-kernel)" = "dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc dragon-q8b-qnn dragon-q8b-support"
+test "$(bash scripts/detect-affected-packages.sh --packages non-kernel)" = "dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc edl-ng dragon-q8b-edk2 dragon-q8b-qnn dragon-q8b-support"
 test "$(bash scripts/detect-affected-packages.sh --files scripts/qairt-catalog.sh)" = "dragon-q8b-qnn"
 test "$(bash scripts/detect-affected-packages.sh --files packaging/alsa/dragon-q8b-ucm-link)" = "dragon-q8b-alsa-ucm"
 

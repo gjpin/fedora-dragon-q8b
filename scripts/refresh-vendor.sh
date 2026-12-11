@@ -21,6 +21,10 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck disable=SC1091
 source "$repo_root/config/dragon-q8b.env"
 : "${ALSA_UCM_API:?missing ALSA_UCM_API in config/dragon-q8b.env}"
+: "${EDK2_QUALCOMM_REPO:?missing EDK2_QUALCOMM_REPO in config/dragon-q8b.env}"
+: "${EDL_NG_REPO:?missing EDL_NG_REPO in config/dragon-q8b.env}"
+: "${EDL_NG_TAG:?missing EDL_NG_TAG in config/dragon-q8b.env}"
+: "${EDL_NG_VERSION:?missing EDL_NG_VERSION in config/dragon-q8b.env}"
 : "${QAIRT_VERSION:?missing QAIRT_VERSION in config/dragon-q8b.env}"
 : "${QAIRT_DOWNLOAD_URL:?missing QAIRT_DOWNLOAD_URL in config/dragon-q8b.env}"
 : "${QAIRT_ARCHIVE_SHA256:?missing QAIRT_ARCHIVE_SHA256 in config/dragon-q8b.env}"
@@ -114,6 +118,15 @@ github_last_commit_for_path() {
 
 radxa_firmware_ref=$(resolve_ref "$RADXA_FIRMWARE_REPO" refs/heads/main)
 radxa_overlays_ref=$(resolve_ref "$RADXA_OVERLAYS_REPO" refs/heads/main)
+edk2_qualcomm_version=$(git ls-remote --tags --refs "$EDK2_QUALCOMM_REPO" | awk '{sub("refs/tags/", "", $2); print $2}' | LC_ALL=C sort -V | tail -n1)
+[[ -n "$edk2_qualcomm_version" ]] || edk2_qualcomm_version=${EDK2_QUALCOMM_VERSION:-}
+[[ -n "$edk2_qualcomm_version" ]] || {
+    echo "could not resolve edk2_qualcomm_version" >&2
+    exit 1
+}
+edk2_qualcomm_ref=$(resolve_ref "$EDK2_QUALCOMM_REPO" "refs/tags/${edk2_qualcomm_version}")
+[[ -n "$edk2_qualcomm_ref" ]] || edk2_qualcomm_ref=$(resolve_ref "$EDK2_QUALCOMM_REPO" "refs/tags/${edk2_qualcomm_version}^{}")
+edl_ng_ref=$(resolve_ref "$EDL_NG_REPO" "refs/tags/${EDL_NG_TAG}")
 exclude_file="$repo_root/config/armbian-sc8280xp-edge-patches.exclude"
 [[ -r "$exclude_file" ]] || {
     echo "missing Armbian exclusion list: $exclude_file" >&2
@@ -145,7 +158,7 @@ else
         "$work_dir/kernel.spec")
 fi
 for value_name in radxa_firmware_ref radxa_overlays_ref armbian_ref \
-        fedora_kernel_commit fedora_kernel_version; do
+        edk2_qualcomm_ref edl_ng_ref fedora_kernel_commit fedora_kernel_version; do
     [[ -n "${!value_name}" ]] || {
         echo "could not resolve $value_name" >&2
         exit 1
@@ -161,6 +174,30 @@ archive_has_license "$firmware_archive" || {
     echo "Radxa firmware archive has no license file" >&2
     exit 1
 }
+
+edk2_archive="$stage/vendor/radxa/edk2/edk2-qualcomm-${edk2_qualcomm_ref}.tar.gz"
+download "${EDK2_QUALCOMM_REPO%.git}/archive/${edk2_qualcomm_ref}.tar.gz" \
+    "$edk2_archive"
+tar -tzf "$edk2_archive" >/dev/null
+archive_has_license "$edk2_archive" || {
+    echo "EDK2 archive has no license file" >&2
+    exit 1
+}
+
+edl_ng_archive="$stage/vendor/edl-ng/edl-ng-${EDL_NG_VERSION}.tar.gz"
+mkdir -p "$(dirname "$edl_ng_archive")"
+download "${EDL_NG_REPO%.git}/archive/refs/tags/${EDL_NG_TAG}.tar.gz" \
+    "$edl_ng_archive"
+tar -tzf "$edl_ng_archive" >/dev/null
+# NuGet dependencies are pinned separately; regenerate with `nix build
+# .#edl-ng.passthru.fetch-deps` in the edl-ng checkout when they change.
+cp "$repo_root/vendor/edl-ng/nuget-packages.tgz" "$stage/vendor/edl-ng/nuget-packages.tgz"
+
+# The SPI NOR updater comes from Armbian's extension at the pinned ref.
+armbian_edk2_extension="$stage/vendor/armbian/extensions/radxa-edk2-spinor.sh"
+mkdir -p "$(dirname "$armbian_edk2_extension")"
+download "https://raw.githubusercontent.com/armbian/build/${armbian_ref}/extensions/radxa-edk2-spinor.sh" \
+    "$armbian_edk2_extension"
 
 overlays_archive="$stage/vendor/radxa/overlays/radxa-overlays-${radxa_overlays_ref}.tar.gz"
 download "${RADXA_OVERLAYS_REPO%.git}/archive/${radxa_overlays_ref}.tar.gz" \
@@ -256,6 +293,11 @@ config_file="$stage/dragon-q8b.env"
 cp "$repo_root/config/dragon-q8b.env" "$config_file"
 replace_config "$config_file" RADXA_FIRMWARE_REF "$radxa_firmware_ref"
 replace_config "$config_file" RADXA_OVERLAYS_REF "$radxa_overlays_ref"
+replace_config "$config_file" EDK2_QUALCOMM_REF "$edk2_qualcomm_ref"
+replace_config "$config_file" EDK2_QUALCOMM_VERSION "$edk2_qualcomm_version"
+replace_config "$config_file" EDL_NG_TAG "$EDL_NG_TAG"
+replace_config "$config_file" EDL_NG_REF "$edl_ng_ref"
+replace_config "$config_file" EDL_NG_VERSION "$EDL_NG_VERSION"
 replace_config "$config_file" ARMBIAN_REF "$armbian_ref"
 replace_config "$config_file" ALSA_UCM_VERSION "$alsa_version"
 replace_config "$config_file" FEDORA_KERNEL_COMMIT "$fedora_kernel_commit"
@@ -321,6 +363,15 @@ RADXA_FIRMWARE_REF=$radxa_firmware_ref
 RADXA_FIRMWARE_ARCHIVE_SHA256=$(sha256_file "$firmware_archive")
 RADXA_OVERLAYS_REF=$radxa_overlays_ref
 RADXA_OVERLAYS_ARCHIVE_SHA256=$(sha256_file "$overlays_archive")
+EDK2_QUALCOMM_REF=$edk2_qualcomm_ref
+EDK2_QUALCOMM_VERSION=$edk2_qualcomm_version
+EDK2_QUALCOMM_ARCHIVE_SHA256=$(sha256_file "$edk2_archive")
+EDL_NG_TAG=$EDL_NG_TAG
+EDL_NG_REF=$edl_ng_ref
+EDL_NG_VERSION=$EDL_NG_VERSION
+EDL_NG_ARCHIVE_SHA256=$(sha256_file "$edl_ng_archive")
+EDL_NG_NUGET_ARCHIVE_SHA256=$(sha256_file "$stage/vendor/edl-ng/nuget-packages.tgz")
+ARMBIAN_EDK2_EXTENSION_SHA256=$(sha256_file "$armbian_edk2_extension")
 ALSA_UCM_VERSION=$alsa_version
 ALSA_UCM_ARCHIVE=$(basename "$alsa_archive")
 ALSA_UCM_ARCHIVE_SHA256=$(sha256_file "$alsa_archive")
@@ -336,7 +387,7 @@ KERNEL_CHANGED=$kernel_changed
 EOF
 
 mkdir -p "$repo_root/vendor"
-for component in radxa armbian; do
+for component in radxa armbian edl-ng; do
     rm -rf "${repo_root:?}/vendor/$component"
     cp -a "$stage/vendor/$component" "$repo_root/vendor/"
 done

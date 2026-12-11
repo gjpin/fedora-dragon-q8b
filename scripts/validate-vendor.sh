@@ -13,6 +13,10 @@ done
 
 # shellcheck disable=SC1091
 source "$repo_root/config/dragon-q8b.env"
+: "${EDK2_QUALCOMM_REF:?missing EDK2_QUALCOMM_REF in config/dragon-q8b.env}"
+: "${EDK2_QUALCOMM_VERSION:?missing EDK2_QUALCOMM_VERSION in config/dragon-q8b.env}"
+: "${EDL_NG_TAG:?missing EDL_NG_TAG in config/dragon-q8b.env}"
+: "${EDL_NG_VERSION:?missing EDL_NG_VERSION in config/dragon-q8b.env}"
 
 for command in awk find grep sha256sum tar; do
     command -v "$command" >/dev/null || {
@@ -96,6 +100,34 @@ check_lock_hash radxa_overlays_archive_sha256 \
 check_lock_hash alsa_ucm_archive_sha256 \
     "vendor/radxa/alsa/alsa-ucm-conf-${ALSA_UCM_VERSION}.tar.gz"
 check_lock_hash patch_manifest_sha256 config/armbian-sc8280xp-edge-patches.sha256
+
+edk2_archive="$repo_root/vendor/radxa/edk2/edk2-qualcomm-${EDK2_QUALCOMM_REF}.tar.gz"
+[[ -r "$edk2_archive" ]] || die "missing EDK2 qualifier archive"
+tar -tzf "$edk2_archive" >/dev/null || die "invalid EDK2 qualifier archive"
+archive_has_license "$edk2_archive" || die "EDK2 qualifier archive has no license file"
+check_lock_hash edk2_qualcomm_archive_sha256 \
+    "vendor/radxa/edk2/edk2-qualcomm-${EDK2_QUALCOMM_REF}.tar.gz"
+[[ "$(lock_value edk2_qualcomm_ref)" == "$EDK2_QUALCOMM_REF" ]] || \
+    die "EDK2 qualifier ref lock mismatch"
+[[ "$(lock_value edk2_qualcomm_version)" == "$EDK2_QUALCOMM_VERSION" ]] || \
+    die "EDK2 qualifier version lock mismatch"
+
+edl_ng_archive="$repo_root/vendor/edl-ng/edl-ng-${EDL_NG_VERSION}.tar.gz"
+nuget_archive="$repo_root/vendor/edl-ng/nuget-packages.tgz"
+armbian_edk2_extension="$repo_root/vendor/armbian/extensions/radxa-edk2-spinor.sh"
+[[ -r "$edl_ng_archive" && -r "$nuget_archive" && -r "$armbian_edk2_extension" ]] || \
+    die "missing edl-ng or Armbian EDK2 extension source"
+tar -tzf "$edl_ng_archive" >/dev/null || die "invalid edl-ng archive"
+tar -tzf "$nuget_archive" >/dev/null || die "invalid edl-ng NuGet archive"
+grep -Fq 'function write_uboot_platform_mtd()' "$armbian_edk2_extension" || \
+    die "Armbian EDK2 extension has no write_uboot_platform_mtd"
+check_lock_hash edl_ng_archive_sha256 \
+    "vendor/edl-ng/edl-ng-${EDL_NG_VERSION}.tar.gz"
+check_lock_hash edl_ng_nuget_archive_sha256 vendor/edl-ng/nuget-packages.tgz
+check_lock_hash armbian_edk2_extension_sha256 \
+    vendor/armbian/extensions/radxa-edk2-spinor.sh
+[[ "$(lock_value edl_ng_tag)" == "$EDL_NG_TAG" ]] || die "edl-ng tag lock mismatch"
+[[ "$(lock_value edl_ng_version)" == "$EDL_NG_VERSION" ]] || die "edl-ng version lock mismatch"
 
 [[ ! -e "$repo_root/vendor/qualcomm/fastrpc" ]] || \
     die "FastRPC comes from Fedora; vendor/qualcomm/fastrpc must not exist"

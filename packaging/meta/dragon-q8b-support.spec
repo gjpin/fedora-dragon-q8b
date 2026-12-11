@@ -27,6 +27,7 @@ Requires:       dragon-q8b-boot
 Requires:       dragon-q8b-overlays
 Requires:       dragon-q8b-alsa-ucm
 Requires:       dragon-q8b-fastrpc
+Recommends:     dragon-q8b-edk2
 Recommends:     dragon-q8b-qnn
 Recommends:     pciutils
 Recommends:     usbutils

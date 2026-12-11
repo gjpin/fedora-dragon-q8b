@@ -13,6 +13,7 @@ CONFIG_TOSHIBA_TC956X_PCI=m
 CONFIG_DWMAC_TC956X=m
 
 # Qualcomm SCM storage and QSEE TPM (Armbian queue). Not in stock Fedora.
+# SCM-protected SPI NOR MTD: in-OS EDK2 firmware updates via dragon-q8b-edk2-update.
 CONFIG_MTD_QCOM_SCM_STORAGE=m
 CONFIG_TCG_QCOM_TPM_QSEE=m
 
