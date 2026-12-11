@@ -17,7 +17,13 @@ check_q8b_compatible() {
     [[ -r /proc/device-tree/compatible ]] || return 1
     grep -Fxq 'radxa,dragon-q8b' <<<"$(tr '\0' '\n' < /proc/device-tree/compatible)"
 }
-check_package() { rpm -q "$1" >/dev/null 2>&1; }
+# By capability: Fedora's qrtr provides pd-mapper, for example.
+check_package() { rpm -q --whatprovides "$1" >/dev/null 2>&1; }
+# bluetoothctl waits forever for bluetoothd, which does not run without a
+# controller, and exits 0 when it lists none.
+check_bluetooth() {
+    grep -q '^Controller ' <<<"$(timeout 10 bluetoothctl list 2>/dev/null || true)"
+}
 # Fedora qcom-firmware ships .xz; the kernel loader tries both names.
 check_firmware() { test -e "$1" || test -e "$1.xz"; }
 check_dtb() {
@@ -137,8 +143,10 @@ for firmware in \
 done
 check 'ADSP remoteproc loaded qcadsp8280.mbn and is running' check_adsp_running
 
-if command -v bluetoothctl >/dev/null 2>&1; then
-    check 'Bluetooth controller is visible' bluetoothctl list
+if ! compgen -G '/sys/class/bluetooth/hci*' >/dev/null; then
+    printf 'skip: no Bluetooth controller is present\n'
+elif command -v bluetoothctl >/dev/null 2>&1; then
+    check 'Bluetooth controller is visible' check_bluetooth
 fi
 if command -v lspci >/dev/null 2>&1; then
     check 'PCIe devices are enumerated' lspci
