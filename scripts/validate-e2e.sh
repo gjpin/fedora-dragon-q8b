@@ -217,10 +217,16 @@ else
     log_fail "Hexagon DSP directory exists" "missing directory $dsp_dir"
 fi
 
-if [[ -f /usr/share/licenses/dragon-q8b-firmware/LICENSE ]]; then
-    log_ok "Firmware license file installed"
+# The package ships a provenance notice and Radxa's own licence statements
+# under their own names. A bare LICENSE would present Radxa's GPL-3 text as
+# the licence of the Qualcomm binaries.
+firmware_license_dir=/usr/share/licenses/dragon-q8b-firmware
+if [[ -f "$firmware_license_dir/NOTICE" && -f "$firmware_license_dir/radxa-firmware.LICENSE" && \
+        -f "$firmware_license_dir/radxa-firmware.copyright" && ! -e "$firmware_license_dir/LICENSE" ]]; then
+    log_ok "Firmware provenance notice and Radxa licence statements installed"
 else
-    log_fail "Firmware license file installed" "missing /usr/share/licenses/dragon-q8b-firmware/LICENSE"
+    log_fail "Firmware provenance notice and Radxa licence statements installed" \
+        "expected NOTICE, radxa-firmware.LICENSE and radxa-firmware.copyright (and no LICENSE) in $firmware_license_dir"
 fi
 
 # -----------------------------------------------------------------------------
@@ -588,16 +594,34 @@ else
     log_skip "dsp_check is installed" "not shipped by Fedora fastrpc"
 fi
 
-fastrpc_profile="/etc/profile.d/dragon-q8b-fastrpc.sh"
-if [[ -f "$fastrpc_profile" ]]; then
-    log_ok "FastRPC environment profile $fastrpc_profile exists"
-    if grep -q 'ADSP_LIBRARY_PATH' "$fastrpc_profile" && grep -q 'DSP_LIBRARY_PATH' "$fastrpc_profile"; then
-        log_ok "FastRPC profile exports ADSP_LIBRARY_PATH and DSP_LIBRARY_PATH"
-    else
-        log_fail "FastRPC profile variables" "missing ADSP_LIBRARY_PATH or DSP_LIBRARY_PATH"
-    fi
+# Fedora's fastrpc looks the board up by device-tree model in
+# /usr/share/hexagon-dsp/conf.d and searches <DSP_LIBRARY_PATH>/<adsp|cdsp>
+# below /usr/share/hexagon-dsp. That reaches the adsprpcd/cdsprpcd services,
+# which an /etc/profile.d script never did.
+fastrpc_conf=/usr/share/hexagon-dsp/conf.d/dragon-q8b.yaml
+fastrpc_dsp_dir=/usr/share/hexagon-dsp/sc8280xp/radxa/dragon-q8b/dsp
+if [[ -f "$fastrpc_conf" ]] && grep -Fq '"Radxa Dragon Q8B":' "$fastrpc_conf" && \
+        grep -Eq '^[[:space:]]+DSP_LIBRARY_PATH: sc8280xp/radxa/dragon-q8b/dsp$' "$fastrpc_conf"; then
+    log_ok "FastRPC board configuration $fastrpc_conf names the Dragon Q8B"
 else
-    log_fail "FastRPC environment profile exists" "missing $fastrpc_profile"
+    log_fail "FastRPC board configuration" "missing or incomplete $fastrpc_conf"
+fi
+if [[ -r "$fastrpc_dsp_dir/adsp/fastrpc_shell_0" && -r "$fastrpc_dsp_dir/cdsp/fastrpc_shell_3" ]]; then
+    log_ok "FastRPC board path resolves to the ADSP and CDSP shells from dragon-q8b-firmware"
+else
+    log_fail "FastRPC board path" "no adsp/fastrpc_shell_0 or cdsp/fastrpc_shell_3 under $fastrpc_dsp_dir"
+fi
+if [[ -e /etc/profile.d/dragon-q8b-fastrpc.sh ]]; then
+    log_fail "No FastRPC search-path override" "/etc/profile.d/dragon-q8b-fastrpc.sh is still installed"
+else
+    log_ok "No profile script overrides the FastRPC search path"
+fi
+if command -v systemctl >/dev/null 2>&1; then
+    if systemctl cat adsprpcd.service cdsprpcd.service >/dev/null 2>&1; then
+        log_ok "Fedora's adsprpcd.service and cdsprpcd.service are installed"
+    else
+        log_fail "FastRPC daemons" "adsprpcd.service or cdsprpcd.service is missing"
+    fi
 fi
 
 # -----------------------------------------------------------------------------
@@ -634,10 +658,16 @@ else
     log_fail "QNN packaged QAIRT configuration" "missing or invalid $qnn_config"
 fi
 
-if [[ -f /etc/profile.d/dragon-q8b-qnn.sh && -f /etc/ld.so.conf.d/dragon-q8b-qnn.conf ]]; then
-    log_ok "QNN environment and ld.so configuration files exist"
+if [[ -f /etc/profile.d/dragon-q8b-qnn.sh ]]; then
+    log_ok "QNN environment profile exists"
 else
-    log_fail "QNN environment/ld.so configuration" "missing profile or ld.so.conf.d files"
+    log_fail "QNN environment profile" "missing /etc/profile.d/dragon-q8b-qnn.sh"
+fi
+# The SDK's libraries must not be on the system-wide library path.
+if [[ -e /etc/ld.so.conf.d/dragon-q8b-qnn.conf ]]; then
+    log_fail "QNN leaves the system library path alone" "/etc/ld.so.conf.d/dragon-q8b-qnn.conf is installed"
+else
+    log_ok "QNN leaves the system library path alone"
 fi
 
 if [[ -x "$qnn_sync" ]]; then

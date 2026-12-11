@@ -65,13 +65,11 @@ done
 
 [[ -n "$output" ]] || { usage >&2; exit 2; }
 
-# Normalize requested packages
+# Normalize requested packages. The assignment is its own statement so that
+# an unknown package name stops the build instead of selecting nothing.
 requested_packages=()
-if [[ -x "$repo_root/scripts/detect-affected-packages.sh" ]]; then
-    read -r -a requested_packages <<< "$("$repo_root/scripts/detect-affected-packages.sh" --packages "$packages_arg")"
-else
-    IFS=', ' read -r -a requested_packages <<< "$packages_arg"
-fi
+package_selection=$(bash "$repo_root/scripts/detect-affected-packages.sh" --packages "$packages_arg")
+read -r -a requested_packages <<< "$package_selection"
 
 if [[ ${#requested_packages[@]} -eq 0 ]]; then
     echo "No packages selected to build."
@@ -185,8 +183,6 @@ for entry in "${package_dirs[@]}"; do
                 -e "s#^QAIRT_DSP_ARCH=.*#QAIRT_DSP_ARCH=$QAIRT_DSP_ARCH#" \
                 "$topdir/SOURCES/$qnn_source"
         done
-        printf '/opt/qualcomm/qairt/current/lib/%s\n' "$QAIRT_TARGET" \
-            > "$topdir/SOURCES/dragon-q8b-qnn-ld.so.conf"
     fi
     if [[ "$package_dir" == kernel-meta ]]; then
         kernel_spec_target=""
@@ -208,6 +204,11 @@ for entry in "${package_dirs[@]}"; do
         }
         sed -i "s/^%global kernel_need_version .*/%global kernel_need_version $kernel_version/" "$topdir/SPECS/$spec_name"
         sed -i "s/^%global kernel_need_release .*/%global kernel_need_release $kernel_release/" "$topdir/SPECS/$spec_name"
+        if ! grep -Fxq "%global kernel_need_version $kernel_version" "$topdir/SPECS/$spec_name" || \
+                ! grep -Fxq "%global kernel_need_release $kernel_release" "$topdir/SPECS/$spec_name"; then
+            echo "could not write the kernel pin into $spec_name" >&2
+            exit 1
+        fi
     fi
     rpmbuild -bs --define "_topdir $topdir" "$topdir/SPECS/$spec_name"
     cp "$topdir"/SRPMS/*.src.rpm "$output/"

@@ -137,7 +137,15 @@ COPR_OWNER  = your COPR username
 COPR_CONFIG = complete contents of ~/.config/copr
 ```
 
-You can trigger a COPR publish via **Actions → Build and publish Fedora Dragon Q8B packages → Run workflow**. Path-filtered pushes to `main` and pull requests build and validate SRPMs (pushes also run QEMU E2E) but do not submit to COPR. The vendor refresh workflow commits pin updates (including Fedora `f45` kernel dist-git, once it passes `scripts/verify-kernel-build.sh`) to `main` and starts that same publish job.
+Pushes to `main` that touch `config/`, `packaging/`, `scripts/`, `vendor/` or
+the workflow itself build the affected packages, run QEMU E2E, and then
+publish them to COPR. Merging a pull request is such a push, so merging
+publishes. Pull requests themselves build and validate SRPMs and never
+publish. You can also start a publish by hand via **Actions → Build and
+publish Fedora Dragon Q8B packages → Run workflow**. The vendor refresh
+workflow commits pin updates to `main` (the kernel pin follows Fedora's stable
+updates and lands once it passes `scripts/verify-kernel-build.sh`) and starts
+that same publish job.
 
 The publish workflow builds in a Fedora 45 container, runs Fedora QEMU aarch64
 E2E validation (`scripts/test-e2e-qemu.sh`) against locally built RPMs, then

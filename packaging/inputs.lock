@@ -1,7 +1,7 @@
 schema: 3
 radxa_firmware_repo: "https://github.com/radxa-pkg/radxa-firmware.git"
 radxa_firmware_ref: "11ce94cd3c889c53e7cd681a39cdf6a10bef8daf"
-radxa_firmware_version: "0.2.41"
+radxa_firmware_version: "0.2.44"
 radxa_firmware_archive: "vendor/radxa/firmware/radxa-firmware-11ce94cd3c889c53e7cd681a39cdf6a10bef8daf.tar.gz"
 radxa_firmware_archive_sha256: "838a1908e3cb12d7e85de9cb84bbe0035fc7b475f6a5cedff4fd89dd2e0af045"
 radxa_overlays_repo: "https://github.com/radxa-pkg/radxa-overlays.git"
@@ -25,3 +25,4 @@ qairt_dsp_arch: "68"
 fedora_release: "45"
 fedora_kernel_commit: "9918bf87bae6a056b4bcabd8b57fb68bb520306e"
 fedora_kernel_version: "7.3.8"
+fedora_kernel_nvr: "kernel-7.3.8-300.fc45"

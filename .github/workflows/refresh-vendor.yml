@@ -10,6 +10,13 @@ permissions:
   actions: write
   pull-requests: write
 
+# Job containers run steps with "sh -e" unless told otherwise. Naming bash
+# gives every step "bash -eo pipefail", so a failing command in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: dragon-q8b-vendor-refresh
   cancel-in-progress: true
@@ -18,7 +25,10 @@ jobs:
   refresh:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
-    container: fedora:45
+    # Pinned by digest like the actions below. To update, take the digest of
+    # the multi-arch index (docker buildx imagetools inspect fedora:45) and
+    # change it in all three workflows.
+    container: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c # fedora:45
     steps:
       - name: Install refresh and kernel verification tools
         run: |
@@ -26,7 +36,7 @@ jobs:
             bash coreutils curl git git-lfs jq binutils ShellCheck tar xz unzip python3 gh rsync \
             findutils diffutils grep sed awk gzip patch bc \
             fedpkg fedora-packager rpm-build rpmdevtools kernel-rpm-macros python3-devel \
-            make gcc flex bison dtc openssl systemd-rpm-macros \
+            make gcc flex bison dtc openssl systemd-rpm-macros kernel-devel \
             openssl-devel elfutils-libelf-devel dwarves perl-interpreter
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,26 +49,13 @@ jobs:
           git -C "$repo_root" rev-parse --show-toplevel
           git -C "$repo_root" lfs install --local
           git -C "$repo_root" lfs pull
-      - name: Refresh and validate vendored inputs
+      - name: Refresh vendored inputs
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           git fetch origin main
           git switch -C main origin/main
           bash scripts/refresh-vendor.sh --output "$RUNNER_TEMP/refresh.env"
-          bash scripts/validate-vendor.sh
-          shellcheck scripts/*.sh \
-            packaging/boot/dragon-q8b-bt-address \
-            packaging/boot/dragon-q8b-refresh-boot \
-            packaging/boot/dragon-q8b-cmdline \
-            packaging/boot/dragon-q8b-thermal \
-            packaging/boot/50-dragon-q8b.install \
-            packaging/boot/91-dragon-q8b.install \
-            packaging/boot/96-dragon-q8b.install \
-            packaging/alsa/dragon-q8b-ucm-link \
-            packaging/overlays/dragon-q8b-overlay \
-            packaging/qnn/dragon-q8b-qnn-sync \
-            packaging/qnn/dragon-q8b-qnn.sh
           git diff --check
       # A new Fedora kernel or Armbian queue only lands on main if the patch
       # queue applies, Fedora %prep/config accepts it, the Q8B DTB builds and
@@ -177,7 +174,20 @@ jobs:
           git reset --quiet --hard origin/main
           git clean -fdq -- vendor config packaging
           bash scripts/refresh-vendor.sh --hold-kernel --output "$RUNNER_TEMP/refresh.env"
-          bash scripts/validate-vendor.sh
+      # The kernel has its own hold-and-review path above. Everything else is
+      # checked and built here, on the exact tree that is about to be
+      # committed, so an upstream change that breaks a support package (a
+      # renamed Radxa patch, a moved firmware file, a dropped overlay) stops
+      # this run and leaves main as it is, instead of landing on main and
+      # failing the publish. It runs after the kernel steps because
+      # ci-checks.sh also checks the Armbian queue: a kernel candidate that
+      # fails there has to reach the pull request, not end the run here.
+      - name: Check and build the support packages from the refreshed inputs
+        run: |
+          bash scripts/ci-checks.sh || {
+            echo "::error title=Vendor refresh blocked::The refreshed inputs do not pass scripts/ci-checks.sh. Nothing was committed to main; it keeps its current pins until the packaging is adapted."
+            exit 1
+          }
       - name: Commit vendor refresh and start build-publish
         env:
           GH_TOKEN: ${{ github.token }}

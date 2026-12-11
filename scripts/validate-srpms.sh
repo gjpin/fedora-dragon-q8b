@@ -44,7 +44,8 @@ while IFS= read -r -d '' srpm; do
     fi
 done < <(find "$directory" -maxdepth 1 -type f -name '*.src.rpm' -print0)
 if [[ $count -eq 0 ]]; then
-    echo "no SRPMs found in $directory"
+    echo "no SRPMs found in $directory" >&2
+    exit 1
 fi
 
 if [[ "$rebuild_firmware" -eq 1 && -n "$firmware_srpm" ]]; then

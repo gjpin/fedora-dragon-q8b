@@ -1,0 +1,11 @@
+# Radxa Dragon Q8B board entry for Fedora's FastRPC runtime.
+#
+# libadsprpc/libcdsprpc and the adsprpcd/cdsprpcd daemons read every *.yaml in
+# /usr/share/hexagon-dsp/conf.d, match the device-tree model
+# (/sys/firmware/devicetree/base/model) against the machine names below and
+# search <DSP_LIBRARY_PATH>/<adsp|cdsp> for the DSP's shell and libraries.
+# The path is relative to /usr/share/hexagon-dsp, where dragon-q8b-fastrpc
+# links the board directory to the files dragon-q8b-firmware installs.
+machines:
+  "Radxa Dragon Q8B":
+    DSP_LIBRARY_PATH: sc8280xp/radxa/dragon-q8b/dsp

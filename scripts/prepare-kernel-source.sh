@@ -26,11 +26,15 @@ RADXA_FIRMWARE_REF=${RADXA_FIRMWARE_REF_OVERRIDE:-$RADXA_FIRMWARE_REF}
 FEDORA_KERNEL_COMMIT=${FEDORA_KERNEL_COMMIT_OVERRIDE:-${FEDORA_KERNEL_COMMIT:-}}
 FEDORA_KERNEL_VERSION=${FEDORA_KERNEL_VERSION_OVERRIDE:-${FEDORA_KERNEL_VERSION:-}}
 UPDATE_PATCH_MANIFEST=${UPDATE_PATCH_MANIFEST:-0}
-default_build_id=dragonq8b.local
+# The build id follows the release number, as in 300.q8b.<n>.fc45. It starts
+# with "q8b" because rpm compares that as newer than "fc", so dnf prefers this
+# kernel over the stock Fedora kernel of the same version (300.fc45) instead
+# of installing the stock one next to it.
+default_build_id=q8b.local
 if git -C "$repo_root" rev-parse --verify HEAD >/dev/null 2>&1; then
     commit_time=$(git -C "$repo_root" show -s --format=%ct HEAD)
     commit_id=$(git -C "$repo_root" rev-parse --short=12 HEAD)
-    default_build_id="dragonq8b.${commit_time}.${commit_id}"
+    default_build_id="q8b.${commit_time}.${commit_id}"
 fi
 KERNEL_BUILD_ID=${KERNEL_BUILD_ID_OVERRIDE:-$default_build_id}
 [[ "$KERNEL_BUILD_ID" =~ ^[A-Za-z0-9._+]+$ ]] || {

@@ -91,8 +91,11 @@ dts_out=$(dtc -I dtb -O dts "$dtb" 2>/dev/null)
 
 # What the packages and the queue's drivers rely on in the board DTB.
 dtb_has() { grep -Fq -- "$1" <<<"$dts_out"; }
+# The model string is what dragon-q8b-fastrpc's board entry
+# (packaging/fastrpc/dragon-q8b.yaml) is matched against.
 for marker in \
     "\"${Q8B_COMPATIBLE:?}\"" \
+    'model = "Radxa Dragon Q8B";' \
     '__symbols__' \
     'qcom,no-battery' \
     'qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn' \

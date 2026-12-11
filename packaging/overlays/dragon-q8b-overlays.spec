@@ -1,4 +1,6 @@
-%global overlays_ref be64705364a8f131da018e322e04f3232e56d9a9
+# Placeholder. scripts/build-srpms.sh writes the pinned Radxa overlays commit
+# (config/dragon-q8b.env) into this line.
+%global overlays_ref UNSET
 %{!?package_release:%global package_release 1}
 %{!?radxa_overlays_ref:%global radxa_overlays_ref %{overlays_ref}}
 
@@ -81,6 +83,10 @@ EOF
 %{_datadir}/dragon-q8b/overlays/
 
 %changelog
+* Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-8
+- dragon-q8b-overlay refuses a short name that matches several overlays
+  instead of silently picking the first one.
+
 * Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-7
 - Own /etc/dragon-q8b and /usr/share/dragon-q8b.
 

@@ -5,12 +5,12 @@ Dragon Q8B packages. The Radxa archives are large files tracked with Git LFS;
 patches, metadata, and manifests remain ordinary Git files.
 
 `scripts/refresh-vendor.sh` is the only intended writer. It checks Radxa,
-Armbian, ALSA, Qualcomm Software Center QAIRT, and Fedora kernel dist-git
-revisions. FastRPC is Fedora's `fastrpc` package and is not vendored. It
+Armbian, ALSA, Qualcomm Software Center QAIRT, and Fedora's stable kernel
+updates. FastRPC is Fedora's `fastrpc` package and is not vendored. It
 downloads a staged snapshot of redistributable inputs and updates
-`packaging/inputs.lock` only after all inputs pass validation. Fedora kernel is pinned in `config/dragon-q8b.env`, not this
-directory. The QAIRT SDK zip is checksum-pinned but never vendored (Qualcomm
-license).
+`packaging/inputs.lock` only after all inputs pass validation. The Fedora
+kernel is pinned in `config/dragon-q8b.env`, not this directory. The QAIRT SDK
+zip is checksum-pinned but never vendored (Qualcomm license).
 
 Builds consume this directory for project-specific inputs. Fedora's kernel
 dist-git source, base RPM repositories, build container, and GitHub Actions
@@ -18,17 +18,19 @@ runner remain external infrastructure dependencies.
 
 ## Original sources
 
-The revisions below are the sources used for the files currently in this
-directory. SHA-256 values for those source inputs are recorded in
-[`../packaging/inputs.lock`](../packaging/inputs.lock) and [`SHA256SUMS`](SHA256SUMS).
+The revision of each input currently in this directory is recorded in
+[`../config/dragon-q8b.env`](../config/dragon-q8b.env) and
+[`../packaging/inputs.lock`](../packaging/inputs.lock), which the refresh
+updates together with the files. This README names no revisions, so it cannot
+go stale. SHA-256 values are in the lock file and in [`SHA256SUMS`](SHA256SUMS).
 This README is documentation only and is not checksummed.
 
-| Vendored files | Original source |
-| --- | --- |
-| `radxa/firmware/radxa-firmware-*.tar.gz` | [`radxa-pkg/radxa-firmware`](https://github.com/radxa-pkg/radxa-firmware/archive/11ce94cd3c889c53e7cd681a39cdf6a10bef8daf.tar.gz), commit `11ce94cd3c889c53e7cd681a39cdf6a10bef8daf` |
-| `radxa/overlays/radxa-overlays-*.tar.gz` | [`radxa-pkg/radxa-overlays`](https://github.com/radxa-pkg/radxa-overlays/archive/8644ac58dfcbf7d2694398424be320f082aa64ae.tar.gz), commit `8644ac58dfcbf7d2694398424be320f082aa64ae` |
-| `radxa/alsa/alsa-ucm-conf-*.tar.gz` | [`radxa-pkg/alsa-ucm-conf` tag `1.2.16.1-radxa-5`](https://github.com/radxa-pkg/alsa-ucm-conf/releases/tag/1.2.16.1-radxa-5) git tarball with the `alsa-project/alsa-ucm-conf` submodule |
-| `armbian/sc8280xp-edge-patches/*.patch` | [`armbian/build`](https://github.com/armbian/build/tree/e5cd05acd7b90c1ef8d0b206ef521220e246ab4c/patch/kernel/archive/sc8280xp-edge), commit `e5cd05acd7b90c1ef8d0b206ef521220e246ab4c` |
+| Vendored files | Original source | Pin in `config/dragon-q8b.env` |
+| --- | --- | --- |
+| `radxa/firmware/radxa-firmware-<commit>.tar.gz` | GitHub archive of [`radxa-pkg/radxa-firmware`](https://github.com/radxa-pkg/radxa-firmware) at that commit | `RADXA_FIRMWARE_REF` (`RADXA_FIRMWARE_VERSION` is the version in its `debian/changelog`) |
+| `radxa/overlays/radxa-overlays-<commit>.tar.gz` | GitHub archive of [`radxa-pkg/radxa-overlays`](https://github.com/radxa-pkg/radxa-overlays) at that commit | `RADXA_OVERLAYS_REF` |
+| `radxa/alsa/alsa-ucm-conf-<tag>.tar.gz` | Git checkout of the [`radxa-pkg/alsa-ucm-conf`](https://github.com/radxa-pkg/alsa-ucm-conf) release tag, with the `alsa-project/alsa-ucm-conf` submodule | `ALSA_UCM_VERSION` |
+| `armbian/sc8280xp-edge-patches/*.patch` | `patch/kernel/archive/sc8280xp-edge/` of [`armbian/build`](https://github.com/armbian/build) at that commit | `ARMBIAN_REF` |
 
 The Q8B board device tree is not a separate vendored file: Armbian's queue
 creates and maintains `sc8280xp-radxa-dragon-q8b.dts` itself.
@@ -41,3 +43,12 @@ each file was taken from the `patch/kernel/archive/sc8280xp-edge/` directory
 at that exact commit. `SHA256SUMS` and the Armbian checksum manifest are
 repository-generated provenance and integrity files, not upstream source
 files.
+
+## Licensing of the Radxa firmware archive
+
+The firmware archive holds Qualcomm binaries. Radxa's repository declares
+GPL-3.0-or-later for all of its files and carries no separate licence from
+Qualcomm for them. `dragon-q8b-firmware` ships Radxa's `LICENSE` and
+`debian/copyright` unchanged together with
+[`../packaging/firmware/dragon-q8b-firmware.NOTICE`](../packaging/firmware/dragon-q8b-firmware.NOTICE),
+which says so; it does not present the GPL text as Qualcomm's licence.

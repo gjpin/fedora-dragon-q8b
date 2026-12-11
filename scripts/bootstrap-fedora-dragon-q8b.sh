@@ -245,7 +245,7 @@ printf '  architecture: %s\n' "$machine_arch"
 printf '  compatible: %s\n' "${compatible:-unavailable}"
 printf '  running kernel: %s\n' "$(uname -r)"
 printf '  custom kernels: %s\n' "$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | \
-    grep -F dragonq8b | LC_ALL=C sort | tr '\n' ' ' || true)"
+    grep -E '\.(q8b|dragonq8b)\.' | LC_ALL=C sort | tr '\n' ' ' || true)"
 default_now=
 if command -v grubby >/dev/null 2>&1; then
     default_now=$(grubby --default-kernel 2>/dev/null || true)

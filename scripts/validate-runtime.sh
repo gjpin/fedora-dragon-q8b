@@ -50,8 +50,10 @@ check_adsp_running() {
     return 1
 }
 
+# Q8B kernels carry the build id "q8b" (before December 2026: "dragonq8b").
+q8b_kernel_re='\.(q8b|dragonq8b)\.'
 check_running_q8b_kernel() {
-    [[ "$(uname -r)" == *dragonq8b* ]] || {
+    [[ "$(uname -r)" =~ $q8b_kernel_re ]] || {
         printf 'running kernel %s is not a Dragon Q8B kernel\n' "$(uname -r)" >&2
         return 1
     }
@@ -104,6 +106,35 @@ check_ucm_profile() {
         return 1
     }
 }
+# Fedora's FastRPC finds the board's DSP files through
+# /usr/share/hexagon-dsp/conf.d: the device-tree model must be a machine name
+# there, and the directory it points at must hold each DSP's shell.
+check_fastrpc_board_config() {
+    local model conf=/usr/share/hexagon-dsp/conf.d/dragon-q8b.yaml
+    local dsp_dir=/usr/share/hexagon-dsp/sc8280xp/radxa/dragon-q8b/dsp shell
+    [[ -r "$conf" ]] || { printf 'missing %s\n' "$conf" >&2; return 1; }
+    model=$(tr -d '\0' < /sys/firmware/devicetree/base/model 2>/dev/null || true)
+    grep -Fq "\"$model\":" "$conf" || {
+        printf 'device-tree model "%s" is not a machine in %s\n' "$model" "$conf" >&2
+        return 1
+    }
+    for shell in adsp/fastrpc_shell_0 cdsp/fastrpc_shell_3; do
+        [[ -r "$dsp_dir/$shell" ]] || { printf 'missing %s\n' "$dsp_dir/$shell" >&2; return 1; }
+    done
+}
+# The daemons that serve the DSPs' file requests. They only start when the
+# matching /dev/fastrpc-* node exists.
+check_fastrpc_daemon() {
+    local unit=$1 node=$2
+    compgen -G "/dev/fastrpc-${node}*" >/dev/null || {
+        printf 'no /dev/fastrpc-%s device node\n' "$node" >&2
+        return 1
+    }
+    systemctl is-active --quiet "$unit" || {
+        printf '%s is not active\n' "$unit" >&2
+        return 1
+    }
+}
 check_cmdline_token() {
     local token
     while IFS= read -r token; do
@@ -131,7 +162,7 @@ if command -v rpm >/dev/null 2>&1; then
     while IFS= read -r version; do
         [[ -n "$version" ]] || continue
         check "Q8B DTB installed for kernel $version" check_dtb "$version"
-    done < <(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | grep -F dragonq8b || true)
+    done < <(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | grep -E "$q8b_kernel_re" || true)
 fi
 
 for firmware in \
@@ -155,6 +186,11 @@ if command -v aplay >/dev/null 2>&1; then
     check 'ALSA card is visible' aplay -l
 fi
 check 'ALSA UCM profile matches the sound card long name' check_ucm_profile
+check 'FastRPC board configuration resolves to the DSP libraries' check_fastrpc_board_config
+if command -v systemctl >/dev/null 2>&1; then
+    check 'adsprpcd.service is serving the ADSP' check_fastrpc_daemon adsprpcd.service adsp
+    check 'cdsprpcd.service is serving the CDSP' check_fastrpc_daemon cdsprpcd.service cdsp
+fi
 check 'both TC956x Ethernet ports have a network interface' check_tc956x_ethernet
 
 if command -v journalctl >/dev/null 2>&1; then

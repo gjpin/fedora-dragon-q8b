@@ -46,7 +46,11 @@ normalize_pkg_name() {
         qnn|dragon-q8b-qnn) echo "dragon-q8b-qnn" ;;
         kernel-meta|dragon-q8b-kernel) echo "dragon-q8b-kernel" ;;
         meta|support|dragon-q8b-support) echo "dragon-q8b-support" ;;
-        *) echo "$1" ;;
+        *)
+            # A misspelt name must not turn into "nothing to build".
+            echo "unknown package: $1 (known: ${ALL_PACKAGES[*]}, all, non-kernel, none, auto)" >&2
+            return 1
+            ;;
     esac
 }
 
@@ -107,12 +111,19 @@ declare -A selected_packages=()
 
 select_pkg() {
     local pkg
-    pkg=$(normalize_pkg_name "$1")
+    pkg=$(normalize_pkg_name "$1") || exit 2
     selected_packages["$pkg"]=1
 }
 
-# Handle explicit packages request
+# Handle explicit packages request. Every name is checked first, so a typo
+# next to "all", "none" or "auto" is not skipped by the early exits below.
 if [[ ${#explicit_packages[@]} -gt 0 ]]; then
+    for item in "${explicit_packages[@]}"; do
+        case "$item" in
+            all|non-kernel|none|auto) ;;
+            *) normalize_pkg_name "$item" >/dev/null || exit 2 ;;
+        esac
+    done
     for item in "${explicit_packages[@]}"; do
         if [[ "$item" == "all" ]]; then
             mode_all=1

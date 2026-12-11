@@ -1,4 +1,6 @@
-%global alsa_ucm_version 1.2.16.1-radxa-1
+# Placeholder. scripts/build-srpms.sh writes the pinned Radxa release tag
+# (config/dragon-q8b.env) into this line.
+%global alsa_ucm_version UNSET
 %{!?package_release:%global package_release 1}
 %{!?_unitdir:%global _unitdir %{_prefix}/lib/systemd/system}
 %{!?_udevrulesdir:%global _udevrulesdir %{_prefix}/lib/udev/rules.d}
