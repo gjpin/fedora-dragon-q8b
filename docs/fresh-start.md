@@ -197,6 +197,23 @@ Do not use `--force` on a real board unless you understand which hardware or
 release checks it bypasses. The script does not flash SPI/UEFI firmware,
 remove old kernels, upgrade the whole system, or reboot automatically.
 
+The optional `dragon-q8b-edk2` package can update EDK II in the board's SPI
+NOR. It installs the firmware images and `dragon-q8b-edk2-update` (plus
+`edl-ng`), finds the TrustZone-owned NOR by its `qcom_scm_storage` MTD name and
+writes directly through the running kernel -- no separate firmware download,
+USB cable or EDL mode is needed for a routine update:
+
+```shell
+sudo dnf install dragon-q8b-edk2
+sudo dragon-q8b-edk2-update update_spinor
+```
+
+The updater backs up the old NOR to `/var/backups/spinor-<timestamp>.bin`
+before writing and verifies each image afterwards. If it fails, do **not**
+reboot: restore the backup, or use real EDL from another host with the
+`prog_firehose_*.elf` files in `/usr/lib/edk2/radxa/sc8280xp`. Direct updates
+cannot recover a board that no longer boots.
+
 There is no modem/`rmtfs` stack (Wi-Fi/BT is M.2 E-key only). The optional
 Heatsink 6845B PWM fan is controlled autonomously by firmware running on the
 Qualcomm Hexagon ADSP (`qcadsp8280.mbn`). When Linux loads the ADSP firmware,

@@ -63,6 +63,34 @@ moving the board onto one:
   empty `/etc/dnf/protected.d/dragon-q8b-kernel.conf` first
   (`sudo truncate -s 0 /etc/dnf/protected.d/dragon-q8b-kernel.conf`).
 
+### SPI NOR / EDK2 firmware updates
+
+The optional `dragon-q8b-edk2` package ships Radxa's prebuilt EDK II images for
+SC8280XP at `/usr/lib/edk2/radxa/sc8280xp` (also available through the
+`radxa-dragon-q8b` symlink), and `dragon-q8b-edk2-update` flashes them. The
+updater uses Armbian's `radxa-edk2-spinor` routine, which writes directly to
+the TrustZone-owned NOR through the `qcom_scm_storage` MTD device. That device
+requires `CONFIG_MTD_QCOM_SCM_STORAGE` in the Q8B kernel.
+
+```shell
+sudo dnf install dragon-q8b-edk2        # also installs edl-ng
+dragon-q8b-edk2-update help
+sudo dragon-q8b-edk2-update update_spinor
+sudo dragon-q8b-edk2-update backup_spinor /var/backups/spinor-my-backup.bin
+```
+
+There is no firmware file to download and no device name to pass: the images
+and `rawprogram0.xml`/`patch0.xml` are in the package, and the MTD is found by
+its `qcom_scm_storage` name rather than a fixed `/dev/mtdN`. Before writing,
+the updater saves the current NOR to `/var/backups/spinor-<timestamp>.bin`,
+flashes from a scratch copy, and reads every image back for verification. If
+anything fails it tells you **not to reboot** and to restore via EDL instead.
+
+Direct updates only work on a booted board. They cannot revive a hard brick or
+replace a missing boot chain: for that, flash externally from another host in
+real EDL mode using the `prog_firehose_*.elf` programmer in the same firmware
+directory. The bootstrap script and normal `dnf upgrade` never flash firmware.
+
 ## COPR and GitHub Actions
 
 The scheduled refresh workflow checks Radxa firmware, overlays, ALSA
