@@ -135,6 +135,30 @@ check_fastrpc_daemon() {
         return 1
     }
 }
+# The card only registers once the topology has loaded; this does not need
+# alsa-utils.
+check_sound_card() {
+    grep -Fq 'SC8280XP-Radxa-Dragon-Q8B' /proc/asound/cards 2>/dev/null || {
+        printf 'no SC8280XP-Radxa-Dragon-Q8B sound card in /proc/asound/cards\n' >&2
+        return 1
+    }
+}
+# Each USB-C port has a controller of its own (a600000 and a800000). When one
+# fails to start, its host controller is left without a driver.
+check_usb_c_controller() {
+    local dev=/sys/bus/platform/devices/$1.usb xhci
+    local ufs=/sys/bus/platform/devices/1d84000.ufshc
+    for xhci in "$dev"/xhci-hcd.*; do
+        [[ -e "$xhci/driver" ]] && return 0
+    done
+    printf 'the USB host controller of %s.usb is not running\n' "$1" >&2
+    # Observed, cause not established: the second port's PHY does not come
+    # up when the UFS probe has failed (no module fitted) before it starts.
+    if [[ "$1" == a800000 && -d "$ufs" && ! -e "$ufs/driver" ]]; then
+        printf 'UFS is enabled but found no device; without a UFS module run: dragon-q8b-overlay enable no-ufs\n' >&2
+    fi
+    return 1
+}
 check_cmdline_token() {
     local token
     while IFS= read -r token; do
@@ -185,18 +209,27 @@ fi
 if command -v aplay >/dev/null 2>&1; then
     check 'ALSA card is visible' aplay -l
 fi
+check 'AudioReach topology is found under the name the sound card requests' \
+    check_firmware /lib/firmware/qcom/sc8280xp/SC8280XP-Radxa-Dragon-Q8B-tplg.bin
+check 'the sound card is registered' check_sound_card
 check 'ALSA UCM profile matches the sound card long name' check_ucm_profile
 check 'FastRPC board configuration resolves to the DSP libraries' check_fastrpc_board_config
 if command -v systemctl >/dev/null 2>&1; then
     check 'adsprpcd.service is serving the ADSP' check_fastrpc_daemon adsprpcd.service adsp
     check 'cdsprpcd.service is serving the CDSP' check_fastrpc_daemon cdsprpcd.service cdsp
+    # Needs the remote heap in the device tree (config/kernel-patches/0001-*).
+    check 'adsprpcd_audiopd.service is serving the audio PD' \
+        check_fastrpc_daemon adsprpcd_audiopd.service adsp
 fi
+check 'the first USB-C port has a running host controller' check_usb_c_controller a600000
+check 'the second USB-C port has a running host controller' check_usb_c_controller a800000
 check 'both TC956x Ethernet ports have a network interface' check_tc956x_ethernet
 
 if command -v journalctl >/dev/null 2>&1; then
     # Here-string, not a pipe: with pipefail, grep -q closing the pipe at the
     # first match would make journalctl fail and hide the very lines sought.
-    if grep -Eiq 'firmware: failed to load|Direct firmware load failed' <<<"$(journalctl -k -b --no-pager)"; then
+    # "Direct firmware load for NAME failed with error -2"
+    if grep -Eiq 'firmware: failed to load|Direct firmware load for .* failed' <<<"$(journalctl -k -b --no-pager)"; then
         printf 'FAIL: kernel log contains firmware load failures\n' >&2
         failures=$((failures + 1))
     else

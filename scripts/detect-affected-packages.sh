@@ -216,7 +216,7 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 packaging/meta/*)
                     select_pkg dragon-q8b-support
                     ;;
-                config/kernel-local)
+                config/kernel-local|config/kernel-patches/*)
                     select_pkg kernel
                     select_pkg dragon-q8b-kernel
                     ;;

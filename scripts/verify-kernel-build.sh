@@ -60,7 +60,7 @@ fail() { echo "kernel gate: $*" >&2; exit 1; }
 step "Preparing Fedora kernel source"
 bash "$repo_root/scripts/prepare-kernel-source.sh" --release "$release" --output "$work"
 
-step "Classifying the Armbian queue against Fedora's patched source"
+step "Classifying the Armbian queue and the local patches against Fedora's patched source"
 bash "$repo_root/scripts/check-patch-redundancy.sh" \
     --kernel-dir "$work/kernel" \
     --patch-dir "$work/dragon-q8b-patches" \
@@ -105,6 +105,7 @@ for marker in \
     'qcom/sc8280xp/LENOVO/21BX/qcdxkmsuc8280.mbn' \
     'SC8280XP-Radxa-Dragon-Q8B' \
     'qcom,wcd9385-codec' \
+    'adsp-rpc-remote-heap' \
     'st,m41t11'; do
     dtb_has "$marker" || fail "Q8B DTB lacks $marker"
 done
@@ -122,6 +123,12 @@ eth_nodes=$(dtc -I dtb -O dts "$dtb" 2>/dev/null | awk '
 ')
 [[ "$eth_nodes" -eq 2 ]] || \
     fail "expected an \"ethernet\" child node under both TC956x PCI functions, found $eth_nodes"
+# Since 7.3.8 "adsprpcd audiopd" needs a remote heap on the ADSP FastRPC node
+# (config/kernel-patches/0001-*). The node must point at the region.
+heap_phandle=$(fdtget -t x "$dtb" /reserved-memory/adsp-rpc-remote-heap phandle 2>/dev/null || true)
+heap_ref=$(fdtget -t x "$dtb" /soc@0/remoteproc@3000000/glink-edge/fastrpc memory-region 2>/dev/null || true)
+[[ -n "$heap_phandle" && "$heap_ref" == "$heap_phandle" ]] || \
+    fail "the ADSP FastRPC node does not reference the remote heap (memory-region=${heap_ref:-none})"
 echo "Q8B DTB OK: $(basename "$dtb"), $(stat -c %s "$dtb") bytes"
 
 step "Applying every packaged overlay to the Q8B DTB"

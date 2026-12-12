@@ -19,7 +19,7 @@ board. Its relevant platform contract is:
 | Display/media | Adreno display pipeline, DP/HDMI bridge, Iris/VPU firmware | DRM/MSM, DP, bridge, Iris/Venus configuration and firmware |
 | Storage | UFS, NVMe, and microSD | Fedora UFS, PCIe, MMC, and storage drivers built into or shipped by the kernel |
 | Ethernet | QPS615/TC9564 PCIe switch and two 2.5GbE ports | Q8B DT plus TC956X, XPCS, stmmac, and QCA808x changes from the pinned queue |
-| Expansion | Q8B GPIO/I²C/SPI/UART muxes and PCIe FPC | Radxa overlays plus local FPC PCIe overlay; enable with `dragon-q8b-overlay` |
+| Expansion | Q8B GPIO/I²C/SPI/UART muxes and PCIe FPC | Radxa overlays plus local FPC PCIe overlay, and a local `no-ufs` overlay for boards without a UFS module; enable with `dragon-q8b-overlay` |
 | Wi-Fi/Bluetooth | Qualcomm radio firmware and M.2 E-key controller setup (no modem/`rmtfs`) | Fedora firmware and `bluez`. The device tree enables the E-key PCIe lane and leaves its UART disabled, so Bluetooth needs a card that attaches it over USB. `dragon-q8b-bt.service` gives a controller without an address a deterministic locally-administered one and leaves factory addresses alone |
 | NPU / FastRPC | Hexagon DSP FastRPC runtime | Fedora's `fastrpc` and `fastrpc-services` plus the `dragon-q8b-fastrpc` board entry in `/usr/share/hexagon-dsp/conf.d`, which points programs and the `adsprpcd`/`cdsprpcd` services at the DSP libraries; upstream udev 0640 + group `fastrpc` |
 | AI Acceleration | Qualcomm QAIRT/QNN SDK | `dragon-q8b-qnn` (Recommends) downloads the checksum-pinned Software Center Community Edition after explicit license acceptance and validates the SC8280XP HTP v68 backend |
@@ -64,7 +64,9 @@ and only the Q8B profiles plus the conf.d lookup files are packaged.
 4. `check-patch-redundancy.sh` prepares an unmodified Fedora source tree,
    applies Fedora's own kernel patch, and checks each Armbian patch in both
    directions. It stops on patches that are partially upstream or otherwise
-   require semantic review.
+   require semantic review. The repository's own patches in
+   `config/kernel-patches/` (device-tree fixes Armbian does not carry yet)
+   are checked the same way after the queue.
 5. The Fedora kernel config fragment enables the board's Qualcomm remoteproc,
    PCIe/UFS/MMC, SoundWire/audio, DRM/display, Iris/VPU, networking, GPIO,
    serial, I²C, and SPI paths.

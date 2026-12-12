@@ -77,6 +77,12 @@ bash scripts/check-armbian-queue.sh \
     --patch-list config/armbian-sc8280xp-edge-patches.list \
     --require-q8b-dts >/dev/null
 test ! -e vendor/radxa/kernel
+# This repository's own kernel patches (applied after the Armbian queue).
+for local_patch in config/kernel-patches/*.patch; do
+    [[ -e "$local_patch" ]] || continue
+    grep -q '^Subject: ' "$local_patch" || fail "$local_patch has no Subject line"
+    grep -q '^diff --git a/' "$local_patch" || fail "$local_patch is not a git diff"
+done
 test "$(wc -l < config/armbian-sc8280xp-edge-patches.list)" -eq \
     "$(wc -l < config/armbian-sc8280xp-edge-patches.sha256)"
 for script in prepare-kernel-source build-srpms detect-affected-packages validate-e2e \
@@ -95,6 +101,7 @@ test "$(detect --files packaging/boot/dragon-q8b-boot.spec)" = "dragon-q8b-boot"
 test "$(detect --files vendor/armbian/sc8280xp-edge-patches/0001.patch)" = "kernel dragon-q8b-kernel"
 test "$(detect --files config/firmware.files)" = "dragon-q8b-firmware"
 test "$(detect --files config/kernel-local)" = "kernel dragon-q8b-kernel"
+test "$(detect --files config/kernel-patches/0001-example.patch)" = "kernel dragon-q8b-kernel"
 test "$(detect --files config/overlays.list)" = "dragon-q8b-overlays"
 test "$(detect --files config/cmdline.tokens)" = "dragon-q8b-boot"
 test "$(detect --files packaging/kernel-meta/dragon-q8b-kernel.spec)" = "kernel dragon-q8b-kernel"
@@ -347,6 +354,10 @@ fails has_file "$fw_files" /usr/lib/firmware/qcom/sc8280xp
 if grep -Eq 'qcdxkmsuc8280\.mbn|LENOVO/21BX|/qcom/vpu/|-tplg\.bin$' <<<"$fw_files"; then
     fail "firmware RPM must not own or shadow Fedora qcom-firmware blobs"
 fi
+# The sound driver asks for qcom/sc8280xp/<card name>-tplg.bin; the package
+# links that name to the topology Fedora's qcom-firmware ships.
+grep -Fxq '/usr/lib/firmware/qcom/sc8280xp/SC8280XP-Radxa-Dragon-Q8B-tplg.bin.xz -> radxa/dragon-q8b/SC8280XP-Radxa-Dragon-Q8B-tplg.bin.xz' \
+    <<<"$(rpm -qp --qf '[%{FILENAMES} -> %{FILELINKTOS}\n]' "$fw_rpm")"
 # Radxa's licence statements are shipped as what they are, with a notice;
 # nothing is installed under the bare name LICENSE.
 has_file "$fw_files" /usr/share/licenses/dragon-q8b-firmware/NOTICE

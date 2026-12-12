@@ -9,6 +9,7 @@ sc8280xp-i2c5
 sc8280xp-i2c8
 sc8280xp-i2c9
 sc8280xp-radxa-dragon-q8b-fpc-pcie
+local:sc8280xp-radxa-dragon-q8b-no-ufs
 sc8280xp-radxa-dragon-q8b-spi18-enc28j60
 sc8280xp-radxa-dragon-q8b-spi20-enc28j60
 sc8280xp-radxa-dragon-q8b-spi4-enc28j60

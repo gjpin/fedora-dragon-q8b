@@ -228,6 +228,17 @@ else
     log_fail "Firmware provenance notice and Radxa licence statements installed" \
         "expected NOTICE, radxa-firmware.LICENSE and radxa-firmware.copyright (and no LICENSE) in $firmware_license_dir"
 fi
+# The sound card asks for qcom/sc8280xp/<card name>-tplg.bin. The package
+# links that name to the topology Fedora's qcom-firmware installs, so the
+# link has to resolve to a real file (it would dangle if Fedora renamed or
+# recompressed the topology).
+q8b_tplg=/usr/lib/firmware/qcom/sc8280xp/SC8280XP-Radxa-Dragon-Q8B-tplg.bin
+if [[ -f "$q8b_tplg" || -f "$q8b_tplg.xz" || -f "$q8b_tplg.zst" ]]; then
+    log_ok "AudioReach topology is reachable under the name the sound card requests"
+else
+    log_fail "AudioReach topology is reachable under the name the sound card requests" \
+        "$q8b_tplg(.xz) is missing or a dangling link"
+fi
 
 # -----------------------------------------------------------------------------
 # Section 4: Device Tree Blob (DTB) & Kernel Modules

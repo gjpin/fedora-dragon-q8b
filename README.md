@@ -11,6 +11,12 @@ drivers in that queue (for example the TC956x Ethernet stack) are written
 against that device tree. Radxa supplies the firmware, the expansion-header
 overlays, and the ALSA UCM profiles.
 
+> **UFS is not supported.** No UFS module has been tested with these
+> packages. The device tree still enables the UFS slot, and with the slot
+> empty the second USB-C port fails on most boots. On a board without a UFS
+> module, run `sudo dragon-q8b-overlay enable no-ufs` once and reboot. The
+> paragraph on the UFS slot further down has the details.
+
 ## Install on a Dragon Q8B
 
 Create the COPR project, enable an aarch64 Fedora chroot, and put
@@ -147,6 +153,15 @@ Linux loads the ADSP firmware, fan speed is regulated automatically based on
 system load and temperature telemetry. If ADSP firmware is not loaded, the fan
 spins at full speed as a hardware fail-safe. No Device Tree overlay or Linux
 `pwm-fan` driver is required.
+The device tree enables the UFS slot so that a fitted module works. On a
+board without one the UFS probe fails on every boot
+(`ufshcd-qcom 1d84000.ufshc: link startup failed`), and whenever that happens
+before the second USB-C port's controller has started, which is most boots,
+that port stays dead until the next boot (`phy initialization timed-out` or
+`xhci-hcd ... can't setup: -110`). Boards without a UFS module should
+therefore turn the slot off: run `sudo dragon-q8b-overlay enable no-ufs` and
+reboot. Disable the overlay again before fitting a UFS module.
+`scripts/validate-runtime.sh` points this out when it finds the port down.
 The thermal governor stays `step_wise`, the default of Fedora's kernel, which
 does not build Radxa OS's `power_allocator`; `dragon-q8b-thermal` can select
 any governor the running kernel offers.
@@ -239,6 +254,11 @@ git lfs pull
   --output build/srpms
 ./scripts/validate-srpms.sh build/srpms
 ```
+
+Patches of this repository itself live in `config/kernel-patches/`. They are
+applied after the Armbian queue, classified by the same step (reported as
+`local/NAME`), and are for fixes to the board device tree that Armbian does
+not carry yet; each should also be offered to Armbian.
 
 The kernel build starts from Fedora's `kernel.spec`; it is not a Debian
 kernel repackaging. CI uses `.q8b.<run>.<attempt>` for the kernel and a

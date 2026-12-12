@@ -1,0 +1,61 @@
+From: Dragon Q8B Maintainers <maintainers@example.invalid>
+Subject: [PATCH] arm64: dts: qcom: sc8280xp-radxa-dragon-q8b: add the ADSP
+ FastRPC remote heap
+
+The FastRPC driver used to allocate the audio PD's remote heap on demand
+(v7.3 still does). v7.3.8 no longer does: creating the static audio PD needs
+a reserved-memory region on the ADSP FastRPC node. Without it the ioctl
+fails with
+
+  qcom,fastrpc-cb ...: remote heap memory region is not added
+
+and "adsprpcd audiopd" exits. sc8280xp.dtsi does not define the region.
+
+Add a dynamically allocated 8 MiB region, as kodiak.dtsi does, and the
+VMIDs the driver assigns it to.
+
+Tested on a Radxa Dragon Q8B with Fedora's 7.3.8: the region is assigned
+at probe, adsprpcd_audiopd.service stays up and the sound card registers.
+---
+diff --git a/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts b/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts
+index 0cdee24..a629368 100644
+--- a/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts
++++ b/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts
+@@ -5,6 +5,7 @@
+ 
+ /dts-v1/;
+ 
++#include <dt-bindings/firmware/qcom,scm.h>
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/leds/common.h>
+ #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
+@@ -177,6 +178,14 @@ pmic_glink_con1_sbu: endpoint {
+ 	};
+ 
+ 	reserved-memory {
++		adsp_rpc_remote_heap_mem: adsp-rpc-remote-heap {
++			compatible = "shared-dma-pool";
++			alloc-ranges = <0x0 0x80000000 0x0 0x80000000>;
++			alignment = <0x0 0x400000>;
++			size = <0x0 0x800000>;
++			no-map;
++		};
++
+ 		linux,cma {
+ 			compatible = "shared-dma-pool";
+ 			size = <0x0 0x8000000>;
+@@ -1380,6 +1389,14 @@ &remoteproc_adsp {
+ 	firmware-name = "qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn";
+ 
+ 	status = "okay";
++
++	glink-edge {
++		fastrpc {
++			memory-region = <&adsp_rpc_remote_heap_mem>;
++			qcom,vmids = <QCOM_SCM_VMID_LPASS
++				      QCOM_SCM_VMID_ADSP_HEAP>;
++		};
++	};
+ };
+ 
+ &remoteproc_nsp0 {

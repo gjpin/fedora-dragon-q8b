@@ -191,6 +191,18 @@ while IFS= read -r patch_name; do
     fi
 done < "$list"
 
+# Patches of this repository, applied after the Armbian queue (which creates
+# the board DTS they change). check-patch-redundancy.sh classifies them like
+# the queue's patches and appends them to the combined patch.
+local_patch_dir="$repo_root/config/kernel-patches"
+mkdir -p "$patch_dir/local"
+if [[ -d "$local_patch_dir" ]]; then
+    while IFS= read -r local_patch; do
+        echo "Copying local $(basename "$local_patch")"
+        cp "$local_patch" "$patch_dir/local/"
+    done < <(find "$local_patch_dir" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort)
+fi
+
 cp "$kernel_local_file" "$kernel_dir/kernel-local"
 
 spec="$kernel_dir/kernel.spec"

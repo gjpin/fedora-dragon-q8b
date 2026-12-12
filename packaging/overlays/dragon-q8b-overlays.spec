@@ -21,17 +21,21 @@ Source0:        radxa-overlays-%{radxa_overlays_ref}.tar.gz
 Source1:        overlays.list
 Source2:        dragon-q8b-overlay
 Source3:        overlays.conf
+# Overlays written for this package (the local: entries of overlays.list).
+Source10:       sc8280xp-radxa-dragon-q8b-no-ufs.dtso
 
 %description
 Device-tree overlays for the Dragon Q8B expansion headers and optional FPC
-PCIe connector. The base Q8B device tree is shipped by the custom kernel; the
-kernel gate checks that every overlay applies to it.
+PCIe connector, and one that turns the UFS slot off on boards without a UFS
+module. The base Q8B device tree is shipped by the custom kernel; the kernel
+gate checks that every overlay applies to it.
 Enable overlays with dragon-q8b-overlay.
 
 %prep
 %setup -q -c -T
 tar -xf %{SOURCE0}
 cp %{SOURCE1} overlays.list
+cp %{SOURCE10} .
 
 %build
 overlay_dir=$(find . -type d -path '*/arch/arm64/boot/dts/qcom/overlays' -print -quit)
@@ -73,6 +77,11 @@ Enable them with dragon-q8b-overlay (enable|disable|list), then reboot.
 The kernel-install plugin merges enabled overlays into the Q8B DTB with
 fdtoverlay. Do not enable mutually exclusive SPI/ENC28J60 and SPI/spidev
 overlays on the same controller.
+
+sc8280xp-radxa-dragon-q8b-no-ufs is for boards without a UFS module: it
+disables the UFS controller and PHY. Without it the UFS probe fails on every
+boot ("link startup failed") and on most boots takes the second USB-C port
+down with it. Do not enable it when a UFS module is fitted.
 EOF
 
 %files
@@ -83,6 +92,11 @@ EOF
 %{_datadir}/dragon-q8b/overlays/
 
 %changelog
+* Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-9
+- Add the sc8280xp-radxa-dragon-q8b-no-ufs overlay for boards without a UFS
+  module, where the failing UFS probe otherwise breaks the second USB-C port
+  on most boots.
+
 * Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-8
 - dragon-q8b-overlay refuses a short name that matches several overlays
   instead of silently picking the first one.

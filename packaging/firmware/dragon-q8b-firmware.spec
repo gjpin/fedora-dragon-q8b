@@ -15,6 +15,8 @@
 %global __brp_ldconfig %{nil}
 AutoReqProv:    no
 
+%global q8b_tplg SC8280XP-Radxa-Dragon-Q8B-tplg.bin
+
 Name:           dragon-q8b-firmware
 Version:        %{radxa_firmware_version}
 Release:        %{package_release}%{?dist}
@@ -122,13 +124,28 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < %{SOURCE1}
 sort -u -o q8b-firmware.files q8b-firmware.files
 
+# The sound card driver loads its AudioReach topology as
+# qcom/sc8280xp/<card name>-tplg.bin. Fedora's qcom-firmware ships the Q8B
+# topology only in the board directory and, unlike for the other sc8280xp
+# boards, without the link from that name, so the card failed to probe with
+# "tplg firmware loading ... failed -2". The link names the .xz file Fedora
+# ships; the kernel tries that suffix after the plain name.
+ln -s radxa/dragon-q8b/%{q8b_tplg}.xz \
+    %{buildroot}%{_prefix}/lib/firmware/qcom/sc8280xp/%{q8b_tplg}.xz
+
 %files -f q8b-firmware.files
+%{_prefix}/lib/firmware/qcom/sc8280xp/%{q8b_tplg}.xz
 %dir %{_licensedir}/%{name}
 %license %{_licensedir}/%{name}/NOTICE
 %license %{_licensedir}/%{name}/radxa-firmware.LICENSE
 %license %{_licensedir}/%{name}/radxa-firmware.copyright
 
 %changelog
+* Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.2.44-6
+- Link qcom/sc8280xp/SC8280XP-Radxa-Dragon-Q8B-tplg.bin.xz to the topology
+  Fedora's qcom-firmware installs in the board directory. The sound card
+  asks for that name and did not probe without it.
+
 * Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.2.44-5
 - Take the version from the vendored archive's debian/changelog.
 - Stop presenting the Radxa repository's GPL-3 text as the licence of the
