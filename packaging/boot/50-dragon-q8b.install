@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# kernel-install plugin: merge Q8B overlays into the board DTB.
-# Also installed as 91-dragon-q8b.install so BLS entries exist when this runs.
+# kernel-install plugin: merge Q8B overlays into the board DTB before the
+# boot entry is written. 91-dragon-q8b.install runs the merge again once
+# 90-loaderentry.install has created the entry and points the entry at it.
 set -Eeuo pipefail
 
 COMMAND=${1:-}

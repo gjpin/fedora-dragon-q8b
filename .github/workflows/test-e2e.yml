@@ -16,18 +16,30 @@ on:
         required: false
         default: '45'
       timeout:
-        description: Execution timeout in seconds
+        description: VM timeout in seconds (the job itself stops after 90 minutes)
         required: false
         default: '3000'
 
 permissions:
   contents: read
 
+# Job containers run steps with "sh -e" unless told otherwise. Naming bash
+# gives every step "bash -eo pipefail", so a failing command in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   e2e-test:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    container: fedora:45
+    # The default VM timeout is 50 minutes; tools and the cloud image take a
+    # few more before the VM starts.
+    timeout-minutes: 90
+    # Pinned by digest like the actions below. To update, take the digest of
+    # the multi-arch index (docker buildx imagetools inspect fedora:45) and
+    # change it in all three workflows.
+    container: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c # fedora:45
     env:
       FEDORA_RELEASE: ${{ inputs.fedora_release || '45' }}
     steps:

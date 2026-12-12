@@ -40,6 +40,8 @@ Commands:
   status                    Show the configured and installed QAIRT versions
   install --accept-license  Download, verify, and install the pinned QAIRT SDK
   verify                    Run file, FastRPC, and QNN platform validation
+  exec PROGRAM [ARGS...]    Run an SDK program (for example qnn-net-run) with
+                            the SDK's library and DSP search paths set
   license                   Show the license acceptance and source information
 
 Install options:
@@ -49,6 +51,11 @@ Install options:
 
 After the first --accept-license, later RPM pin updates install silently when
 the bundled LICENSE.pdf hash is unchanged.
+
+The SDK's libraries are not added to the system-wide library path. Use
+"dragon-q8b-qnn exec" or set LD_LIBRARY_PATH for your own programs.
+
+Exit status 75 from install means the download failed and can be retried.
 EOF
 }
 
@@ -145,13 +152,23 @@ verify_archive() {
         die "QAIRT license checksum mismatch"
 }
 
-write_ld_so_conf() {
-    local dest=/etc/ld.so.conf.d/dragon-q8b-qnn.conf tmp
-    install -d -m0755 "$(dirname "$dest")"
-    tmp=$(mktemp "$(dirname "$dest")/.dragon-q8b-qnn.XXXXXX")
-    printf '/opt/qualcomm/qairt/current/lib/%s\n' "$QAIRT_TARGET" > "$tmp"
-    chmod 0644 "$tmp"
-    mv -f "$tmp" "$dest"
+# Environment for running the SDK's own programs. The library path is set
+# for that one process tree only: the SDK directory holds dozens of
+# Qualcomm-built shared objects that must not shadow system libraries for
+# every program on the machine.
+qnn_env() {
+    local skel_dir="$QNN_CURRENT_LINK/lib/hexagon-v${QAIRT_DSP_ARCH}/unsigned"
+    export QNN_SDK_ROOT="$QNN_CURRENT_LINK"
+    export QAIRT_SDK_ROOT="$QNN_CURRENT_LINK"
+    export PATH="$QNN_CURRENT_LINK/bin/$QAIRT_TARGET:$PATH"
+    export LD_LIBRARY_PATH="$QNN_CURRENT_LINK/lib/$QAIRT_TARGET${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    # FastRPC reads DSP_LIBRARY_PATH when it is set, even to nothing, and
+    # ADSP_LIBRARY_PATH otherwise, and appends the board's DSP directories
+    # itself.
+    export ADSP_LIBRARY_PATH="$skel_dir${ADSP_LIBRARY_PATH:+;$ADSP_LIBRARY_PATH}"
+    if [[ -n "${DSP_LIBRARY_PATH+set}" ]]; then
+        export DSP_LIBRARY_PATH="$skel_dir${DSP_LIBRARY_PATH:+;$DSP_LIBRARY_PATH}"
+    fi
 }
 
 # One install at a time: the RPM-started upgrade service and a manual
@@ -193,8 +210,6 @@ activate_release() {
     install -d -m0755 "$QNN_STATE_DIR"
     printf '%s\n' "$version" > "$QNN_STATE_DIR/installed-version"
     printf '%s\n' "$license_hash" > "$QNN_STATE_DIR/accepted-license-sha256"
-    write_ld_so_conf
-    command -v ldconfig >/dev/null 2>&1 && ldconfig
     prune_old_releases "$version"
 }
 
@@ -222,7 +237,11 @@ install_runtime() {
         archive="$qnn_work_dir/v${QAIRT_VERSION}.zip"
         echo "Downloading QAIRT $QAIRT_VERSION from Qualcomm Software Center"
         curl --fail --location --retry 4 --retry-all-errors \
-            --proto '=https' --tlsv1.2 "$QAIRT_DOWNLOAD_URL" --output "$archive"
+            --proto '=https' --tlsv1.2 "$QAIRT_DOWNLOAD_URL" --output "$archive" || {
+            # 75 (EX_TEMPFAIL) tells dragon-q8b-qnn-upgrade.service to retry.
+            echo "dragon-q8b-qnn: could not download $QAIRT_DOWNLOAD_URL" >&2
+            exit 75
+        }
     else
         [[ -r "$archive" ]] || die "archive is not readable: $archive"
         archive=$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")
@@ -261,6 +280,7 @@ install_runtime() {
     activate_release "$QAIRT_VERSION" "$license_hash"
     echo "Installed QAIRT $QAIRT_VERSION from Qualcomm Software Center"
     echo "Run 'dragon-q8b-qnn verify' on the Dragon Q8B to validate NPU access"
+    echo "Run SDK programs with 'dragon-q8b-qnn exec PROGRAM [ARGS...]'"
 }
 
 verify_runtime() {
@@ -270,16 +290,28 @@ verify_runtime() {
     ldconfig -p 2>/dev/null | grep -F libcdsprpc.so >/dev/null || \
         die "libcdsprpc.so is not registered"
 
-    export QNN_SDK_ROOT="$QNN_CURRENT_LINK"
-    export QAIRT_SDK_ROOT="$QNN_CURRENT_LINK"
-    export LD_LIBRARY_PATH="$QNN_CURRENT_LINK/lib/$QAIRT_TARGET${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-    export ADSP_LIBRARY_PATH="$QNN_CURRENT_LINK/lib/hexagon-v${QAIRT_DSP_ARCH}/unsigned;/usr/share/qcom/sc8280xp/radxa/dragon-q8b/dsp/cdsp;/usr/lib/rfsa/adsp;/dsp"
+    qnn_env
     "$QNN_CURRENT_LINK/bin/$QAIRT_TARGET/qnn-platform-validator" \
         --backend dsp --coreVersion --testBackend
 }
 
+exec_in_runtime() {
+    case "${1:-}" in
+        '') die "exec needs a program to run" ;;
+        -h|--help) usage; exit 0 ;;
+        -*) die "exec needs a program to run, not the option $1" ;;
+    esac
+    runtime_complete || die "QAIRT is not installed or is incomplete"
+    qnn_env
+    exec -- "$@"
+}
+
 command=${1:-status}
 [[ $# -eq 0 ]] || shift
+# Everything after "exec" belongs to the program being run.
+if [[ "$command" == exec ]]; then
+    exec_in_runtime "$@"
+fi
 archive=
 accept_license=0
 while [[ $# -gt 0 ]]; do

@@ -4,8 +4,11 @@
 set -Eeuo pipefail
 
 dtb_relpath=qcom/sc8280xp-radxa-dragon-q8b.dtb
-overlay_dir=/usr/share/dragon-q8b/overlays
-overlay_conf=/etc/dragon-q8b/overlays.conf
+# Prefix for every path this script reads or writes; tests point it at a
+# scratch tree. Paths written into boot entries never include it.
+root=${DRAGON_Q8B_ROOT:-}
+overlay_dir=$root/usr/share/dragon-q8b/overlays
+overlay_conf=$root/etc/dragon-q8b/overlays.conf
 only_version=
 best_effort=0
 
@@ -35,9 +38,9 @@ done
 find_base_dtb() {
     local version=$1 candidate
     for candidate in \
-        "/usr/lib/modules/$version/dtb/$dtb_relpath" \
-        "/lib/modules/$version/dtb/$dtb_relpath" \
-        "/boot/dtb-$version/$dtb_relpath"; do
+        "$root/usr/lib/modules/$version/dtb/$dtb_relpath" \
+        "$root/lib/modules/$version/dtb/$dtb_relpath" \
+        "$root/boot/dtb-$version/$dtb_relpath"; do
         [[ -f "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
     done
     return 1
@@ -48,13 +51,32 @@ read_overlays() {
     awk 'NF && $1 !~ /^#/ {print $1}' "$overlay_conf"
 }
 
+# Radxa's UEFI edits the DTB a boot loader installs before Linux starts
+# (Device Tree Auto Fixup, on by default). It applies the Third-party OS
+# Compatibility workarounds meant for kernels without this patch queue: it adds
+# the lenovo,thinkpad-x13s compatible, swaps the PCIe windows for small 32-bit
+# ones and deletes the QPS615 subtree that the TC956x Ethernet driver binds to.
+# It leaves alone a DTB whose /chosen already has radxa,dtb-fixup-applied (the
+# marker it sets itself), so the Q8B DTB carries it. Stock kernels boot with
+# the firmware's own DTB and keep the workarounds they need.
+mark_fixup_applied() {
+    local dtb=$1
+    if ! command -v fdtput >/dev/null 2>&1; then
+        printf '[dragon-q8b-boot] fdtput not found; UEFI may rewrite %s at boot\n' "$dtb" >&2
+        return 0
+    fi
+    fdtput -p -t u "$dtb" /chosen radxa,dtb-fixup-applied 1 || \
+        printf '[dragon-q8b-boot] could not mark %s; UEFI may rewrite it at boot\n' "$dtb" >&2
+    return 0
+}
+
 # Atomically install SRC as DEST (temp file in DEST's directory, then rename),
 # so a crash or failure never leaves a truncated or missing DTB behind a BLS
 # entry that points at it.
 install_dtb() {
     local src=$1 dest=$2 tmp
     tmp=$(mktemp "$(dirname "$dest")/.dragon-q8b-dtb.XXXXXX")
-    if cp "$src" "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dest"; then
+    if cp "$src" "$tmp" && mark_fixup_applied "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$dest"; then
         return 0
     fi
     rm -f "$tmp"
@@ -100,6 +122,7 @@ merge_dtb() {
     fi
     merged=$(mktemp "$(dirname "$dest")/.dragon-q8b-merge.XXXXXX")
     if fdtoverlay -i "$base" -o "$merged" "${args[@]}" && [[ -s "$merged" ]]; then
+        mark_fixup_applied "$merged"
         chmod 0644 "$merged"
         mv -f "$merged" "$dest"
         return 0
@@ -125,14 +148,20 @@ keep_bootable() {
 # devicetree path like the entry's linux path: relative to the /boot
 # filesystem when /boot is its own partition ("/vmlinuz-...") and to the root
 # filesystem otherwise ("/boot/vmlinuz-..."), so the same prefix is reused.
+#
+# Fedora's GRUB (blscfg) stops reading an entry at its first blank line, and
+# kernel-install writes entries that end in one, so a key appended at the end
+# is ignored. The devicetree line goes right after the initrd line (after
+# linux when there is no initrd), and any devicetree line elsewhere in the
+# entry is dropped.
 set_bls_devicetree() {
     local version=$1
     local entry linux_path prefix tmp
     shopt -s nullglob
     for entry in \
-        /boot/loader/entries/*"${version}"*.conf \
-        /boot/efi/loader/entries/*"${version}"*.conf \
-        /loader/entries/*"${version}"*.conf; do
+        "$root"/boot/loader/entries/*"${version}"*.conf \
+        "$root"/boot/efi/loader/entries/*"${version}"*.conf \
+        "$root"/loader/entries/*"${version}"*.conf; do
         [[ -f "$entry" ]] || continue
         linux_path=$(awk '$1 == "linux" {print $2; exit}' "$entry")
         prefix=
@@ -142,9 +171,21 @@ set_bls_devicetree() {
         tmp=$(mktemp "$(dirname "$entry")/.dragon-q8b-entry.XXXXXX")
         # awk with ENVIRON, not sed: the path must not be read as a pattern.
         if DTB_LINE="devicetree ${prefix}/dtb-${version}/${dtb_relpath}" awk '
-                $1 == "devicetree" { if (!done) print ENVIRON["DTB_LINE"]; done = 1; next }
-                { print }
-                END { if (!done) print ENVIRON["DTB_LINE"] }
+                { lines[NR] = $0; keys[NR] = $1 }
+                END {
+                    stop = NR + 1
+                    for (i = 1; i <= NR; i++)
+                        if (lines[i] !~ /[^[:space:]]/) { stop = i; break }
+                    at = 0
+                    for (i = 1; i < stop; i++) if (keys[i] == "initrd") at = i
+                    if (!at) for (i = 1; i < stop; i++) if (keys[i] == "linux") at = i
+                    if (!at) at = stop - 1
+                    if (!at) print ENVIRON["DTB_LINE"]
+                    for (i = 1; i <= NR; i++) {
+                        if (keys[i] != "devicetree") print lines[i]
+                        if (i == at) print ENVIRON["DTB_LINE"]
+                    }
+                }
             ' "$entry" > "$tmp"; then
             if cmp -s "$tmp" "$entry"; then
                 rm -f "$tmp"
@@ -163,7 +204,7 @@ status=0
 processed=0
 candidates=0
 declare -A seen_dirs
-for module_dir in /usr/lib/modules/* /lib/modules/*; do
+for module_dir in "$root"/usr/lib/modules/* "$root"/lib/modules/*; do
     [[ -d "$module_dir" ]] || continue
     version=${module_dir##*/}
     if [[ -n "$only_version" && "$version" != "$only_version" ]]; then
@@ -178,7 +219,7 @@ for module_dir in /usr/lib/modules/* /lib/modules/*; do
         continue
     }
     candidates=$((candidates + 1))
-    dest="/boot/dtb-$version/$dtb_relpath"
+    dest="$root/boot/dtb-$version/$dtb_relpath"
     if merge_dtb "$base_dtb" "$dest"; then
         processed=$((processed + 1))
         set_bls_devicetree "$version"

@@ -9,6 +9,10 @@ Prepare the unmodified Fedora kernel source and classify a downstream patch
 queue against it. The kernel directory must be a Fedora kernel dist-git
 checkout; its working tree may contain the generated Q8B patch.
 
+Patches in PATCH-DIR/local (this repository's own, from config/kernel-patches)
+are classified after the listed queue, in name order, and reported as
+local/NAME.
+
 Exit status 75 means Fedora's sources could not be downloaded (network or
 infrastructure), as opposed to a patch that needs review.
 
@@ -156,7 +160,14 @@ while IFS= read -r patch_name; do
     fi
 
     printf '%s\t%s\t%s\t%s\n' "$patch_name" "$status" "$fedora_exact" "$action" >> "$output"
-done < "$patch_list"
+done < <(
+    cat "$patch_list"
+    # This repository's own patches come last: they change files the queue
+    # creates (the board DTS).
+    if [[ -d "$patch_dir/local" ]]; then
+        find "$patch_dir/local" -maxdepth 1 -type f -name '*.patch' -printf 'local/%f\n' | LC_ALL=C sort
+    fi
+)
 
 # Make the downloaded Fedora source files available to a following build step
 # when the report is run against a prepared checkout. This avoids a second

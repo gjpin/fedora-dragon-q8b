@@ -1,0 +1,27 @@
+dragon-q8b-firmware: where the files come from and how they are licensed
+=========================================================================
+
+The firmware images and Hexagon DSP libraries in this package are binaries
+built by Qualcomm. They are copied, unmodified, from the
+radxa-firmware-sc8280xp directory of Radxa's firmware repository:
+
+    https://github.com/radxa-pkg/radxa-firmware
+
+That repository states a single licence for all of its files,
+GPL-3.0-or-later, in its LICENSE and debian/copyright files. Both are
+installed next to this notice exactly as Radxa publishes them:
+
+    radxa-firmware.LICENSE
+    radxa-firmware.copyright
+
+The repository contains no separate licence text from Qualcomm for the
+binaries and no source code for them.
+
+For comparison (checked December 2026): linux-firmware distributes
+qcom/sc8280xp/radxa/dragon-q8b/qcadsp8280.mbn under LICENSE.qcom
+("Redistributable", see its WHENCE file). The other files in this package
+have no entry in linux-firmware or in linux-msm/hexagon-dsp-binaries.
+
+This package grants no rights of its own. The terms under which the binaries
+may be used and redistributed are those of their copyright holders; questions
+about them belong with Radxa and Qualcomm.

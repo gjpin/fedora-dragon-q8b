@@ -26,15 +26,37 @@ on:
 permissions:
   contents: read
 
+# Job containers run steps with "sh -e" unless told otherwise. Naming bash
+# gives every step "bash -eo pipefail", so a failing command in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
+
+# A newer push to a pull request replaces the run of the older one. Runs that
+# publish (pushes to main and dispatches) each get a group of their own on
+# purpose: a shared group would cancel a waiting run when a third one arrives,
+# and the packages that run was going to publish would never be built, since
+# each run only builds what its own commits changed. Publishing in parallel is
+# safe because every release number carries the run number.
+concurrency:
+  group: build-publish-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
-    container: fedora:45
+    # Pinned by digest like the actions below. To update, take the digest of
+    # the multi-arch index (docker buildx imagetools inspect fedora:45) and
+    # change it in all three workflows.
+    container: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c # fedora:45
     env:
       FEDORA_RELEASE: 45
       EVENT_NAME: ${{ github.event_name }}
-      KERNEL_BUILD_ID_OVERRIDE: dragonq8b.${{ github.run_number }}.${{ github.run_attempt }}
+      # "q8b" sorts above "fc" for rpm, so dnf prefers this kernel over the
+      # stock Fedora kernel of the same version (see prepare-kernel-source.sh).
+      KERNEL_BUILD_ID_OVERRIDE: q8b.${{ github.run_number }}.${{ github.run_attempt }}
       PACKAGE_RELEASE_OVERRIDE: 1.${{ github.run_number }}.${{ github.run_attempt }}
     steps:
       - name: Install Fedora build tools and Git LFS
@@ -57,38 +79,13 @@ jobs:
           git -C "$repo_root" rev-parse --show-toplevel
           git -C "$repo_root" lfs install --local
           git -C "$repo_root" lfs pull
-      - name: Validate shell, vendored inputs, and specs
-        run: |
-          bash scripts/validate-vendor.sh
-          shellcheck scripts/*.sh \
-            packaging/boot/dragon-q8b-bt-address \
-            packaging/boot/dragon-q8b-refresh-boot \
-            packaging/boot/dragon-q8b-cmdline \
-            packaging/boot/dragon-q8b-thermal \
-            packaging/boot/50-dragon-q8b.install \
-            packaging/boot/91-dragon-q8b.install \
-            packaging/boot/96-dragon-q8b.install \
-            packaging/alsa/dragon-q8b-ucm-link \
-            packaging/overlays/dragon-q8b-overlay \
-            packaging/qnn/dragon-q8b-qnn-sync \
-            packaging/qnn/dragon-q8b-qnn.sh
-          for spec in packaging/*/*.spec; do
-            rpmspec --parse "$spec" >/dev/null
-          done
-          bash scripts/check-armbian-queue.sh \
-            --patch-dir vendor/armbian/sc8280xp-edge-patches \
-            --patch-list config/armbian-sc8280xp-edge-patches.list \
-            --require-q8b-dts
-          bash scripts/prepare-kernel-source.sh --help
-          bash scripts/build-srpms.sh --help
-          bash scripts/detect-affected-packages.sh --help
-          bash scripts/validate-e2e.sh --help
-          bash scripts/test-e2e-qemu.sh --help
-          test "$(wc -l < config/armbian-sc8280xp-edge-patches.list)" -eq \
-            "$(wc -l < config/armbian-sc8280xp-edge-patches.sha256)"
+      # ShellCheck, vendored inputs, specs, the helper scripts' unit tests,
+      # and a source and binary build of every support package.
+      - name: Run CI checks
+        run: bash scripts/ci-checks.sh
       - name: Fetch pull-request base
         if: github.base_ref != ''
-        run: git fetch origin "${{ github.base_ref }}" --no-tags
+        run: git fetch origin "$GITHUB_BASE_REF" --no-tags
       - name: Detect affected packages
         id: detect_packages
         env:
@@ -138,10 +135,13 @@ jobs:
           if-no-files-found: ignore
       - name: Build source RPMs
         if: steps.detect_packages.outputs.has_changes == 'true'
+        env:
+          AFFECTED_PACKAGES: ${{ steps.detect_packages.outputs.affected_packages }}
+          NEEDS_KERNEL: ${{ steps.detect_packages.outputs.needs_kernel }}
         run: |
           mkdir -p "$RUNNER_TEMP/srpms"
-          build_args=(--release "$FEDORA_RELEASE" --output "$RUNNER_TEMP/srpms" --packages "${{ steps.detect_packages.outputs.affected_packages }}")
-          if [[ "${{ steps.detect_packages.outputs.needs_kernel }}" == "true" ]]; then
+          build_args=(--release "$FEDORA_RELEASE" --output "$RUNNER_TEMP/srpms" --packages "$AFFECTED_PACKAGES")
+          if [[ "$NEEDS_KERNEL" == "true" ]]; then
             build_args+=(--source-dir "$RUNNER_TEMP/prepared-kernel/kernel")
           fi
           bash scripts/build-srpms.sh "${build_args[@]}"

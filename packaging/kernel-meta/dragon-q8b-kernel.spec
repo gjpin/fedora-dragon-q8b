@@ -1,5 +1,7 @@
-%global kernel_need_version 7.1.12
-%global kernel_need_release 200.dragonq8b%{?dist}
+# Placeholders. scripts/build-srpms.sh writes the version and release of the
+# kernel prepared in the same run into these two lines and fails without it.
+%global kernel_need_version 0
+%global kernel_need_release 0
 %{!?package_release:%global package_release 1}
 
 Name:           dragon-q8b-kernel
@@ -10,8 +12,6 @@ License:        MIT
 URL:            https://github.com/gjpin/fedora-dragon-q8b
 BuildArch:      noarch
 
-# build-srpms.sh rewrites these two macros from the prepared Fedora kernel
-# spec in the same run. Absence of that spec is a build failure.
 Requires:       kernel-core%{?_isa} = %{kernel_need_version}-%{kernel_need_release}
 Requires:       kernel-modules-core%{?_isa} = %{kernel_need_version}-%{kernel_need_release}
 Requires:       kernel-modules%{?_isa} = %{kernel_need_version}-%{kernel_need_release}
@@ -24,10 +24,10 @@ Pins the Dragon Q8B support bundle to the matching Fedora kernel rebuild while
 leaving older stock and custom kernels installed for rollback.
 
 It is also listed in /etc/dnf/protected.d. dnf keeps only installonly_limit
-kernels, and the Q8B kernel sorts older than the stock kernel of the same
-version, so while the board runs a stock kernel a routine "dnf upgrade" would
-otherwise remove the Q8B kernel together with this package and the whole
-support bundle. With the protection dnf refuses that transaction instead.
+kernels and never removes the running one, so while the board runs a stock
+kernel a routine "dnf upgrade" could otherwise push the Q8B kernel out of
+that limit and remove it together with this package and the whole support
+bundle. With the protection dnf refuses that transaction instead.
 
 %prep
 

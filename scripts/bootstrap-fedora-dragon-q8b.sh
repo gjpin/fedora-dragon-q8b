@@ -166,10 +166,13 @@ if command -v systemctl >/dev/null 2>&1; then
     if systemctl list-unit-files bluetooth.service >/dev/null 2>&1; then
         systemctl enable bluetooth.service || warn "could not enable bluetooth.service"
     fi
+    # Not tqftpserv-populate-readwrite.service: it waits 90 s at every boot for
+    # a "persist" partition, which this board does not have, and holds up
+    # tqftpserv.service meanwhile.
     while read -r unit _; do
         [[ -n "$unit" ]] || continue
         systemctl enable "$unit" || warn "could not enable $unit"
-    done < <(systemctl list-unit-files --type=service --no-legend 'qrtr*' 'tqftpserv*' 2>/dev/null || true)
+    done < <(systemctl list-unit-files --type=service --no-legend 'qrtr*' 'tqftpserv.service' 2>/dev/null || true)
 fi
 
 if [[ -x /usr/libexec/dragon-q8b-refresh-boot ]]; then
@@ -242,7 +245,7 @@ printf '  architecture: %s\n' "$machine_arch"
 printf '  compatible: %s\n' "${compatible:-unavailable}"
 printf '  running kernel: %s\n' "$(uname -r)"
 printf '  custom kernels: %s\n' "$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null | \
-    grep -F dragonq8b | LC_ALL=C sort | tr '\n' ' ' || true)"
+    grep -E '\.(q8b|dragonq8b)\.' | LC_ALL=C sort | tr '\n' ' ' || true)"
 default_now=
 if command -v grubby >/dev/null 2>&1; then
     default_now=$(grubby --default-kernel 2>/dev/null || true)

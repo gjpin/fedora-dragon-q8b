@@ -12,8 +12,10 @@ Options:
   --copr OWNER/PROJECT     COPR repository to test (e.g. user/dragon-q8b)
   --rpm-dir DIR            Local directory containing RPM packages to install and test
   --release N              Fedora release version (default: 45)
-  --image FILE             Path to an existing base Fedora aarch64 cloud image (.qcow2)
-  --image-url URL          URL to download base Fedora aarch64 cloud image
+  --image FILE             Path to an existing base Fedora aarch64 cloud image (.qcow2);
+                           used as it is, without a checksum
+  --image-url URL          URL to download base Fedora aarch64 cloud image from;
+                           not verified, because no checksum is known for it
   --firmware FILE          Path to UEFI firmware code (QEMU_EFI.fd / edk2-aarch64-code.fd)
   --accel ACCEL            QEMU accelerator (hvf, kvm, tcg, or auto; default: auto)
   --cpu CPU                QEMU CPU model (default: auto: host for KVM/HVF, max for TCG)
@@ -23,6 +25,11 @@ Options:
   --output DIR             Directory to save console logs and test reports
   --dry-run                Print QEMU launch command and exit without starting VM
   -h, --help               Show this help message
+
+Without --image or --image-url the Fedora Cloud Generic image is downloaded
+through Fedora's mirror redirector and checked against the SHA-256 in the
+CHECKSUM file on Fedora's own server (dl.fedoraproject.org); a cached image
+is checked again on every run.
 EOF
 }
 
@@ -165,34 +172,68 @@ qemu_cmd=$(find_qemu)
 find_uefi_firmware
 detect_accelerator
 
+# Fedora's own server, HTTPS only: the CHECKSUM read from here is what makes
+# an image fetched from an arbitrary mirror trustworthy.
+fetch_from_fedora() {
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors "$1"
+}
+
+# Sets image_url and image_sha256 for the current Fedora Cloud Generic image.
+# The file is named Fedora-Cloud-<release>-<compose>-aarch64-CHECKSUM, so its
+# name is taken from the directory listing.
+image_sha256=""
 resolve_fedora_cloud_image_url() {
-    local images_url name checksum_text listing
-    if [[ "$target_release" == "${FEDORA_RELEASE:-45}" && -n "${FEDORA_CLOUD_IMAGES_URL:-}" ]]; then
+    local images_url checksum_url checksum_name checksum_text listing name=""
+    if [[ "$target_release" == "${FEDORA_RELEASE:-45}" && -n "${FEDORA_CLOUD_IMAGES_URL:-}" && \
+            -n "${FEDORA_CLOUD_CHECKSUM_URL:-}" ]]; then
         images_url=$FEDORA_CLOUD_IMAGES_URL
+        checksum_url=$FEDORA_CLOUD_CHECKSUM_URL
     else
         images_url="https://download.fedoraproject.org/pub/fedora/linux/releases/${target_release}/Cloud/aarch64/images/"
+        checksum_url="https://dl.fedoraproject.org/pub/fedora/linux/releases/${target_release}/Cloud/aarch64/images/"
     fi
     images_url=${images_url%/}/
-    checksum_text=$(curl -fsSL "${images_url}CHECKSUM" 2>/dev/null || true)
-    name=$(printf '%s\n' "$checksum_text" | awk '
-        match($0, /Fedora-Cloud-Base-Generic-[^ )]+[.]aarch64[.]qcow2/) {
-            print substr($0, RSTART, RLENGTH)
+    checksum_url=${checksum_url%/}/
+    listing=$(fetch_from_fedora "$checksum_url") || {
+        echo "could not list $checksum_url" >&2
+        exit 1
+    }
+    checksum_name=$(grep -oE 'Fedora-Cloud-[A-Za-z0-9._-]+-CHECKSUM' <<<"$listing" | sort -u | tail -n1 || true)
+    [[ -n "$checksum_name" ]] || {
+        echo "no Fedora Cloud CHECKSUM file is listed at $checksum_url" >&2
+        exit 1
+    }
+    checksum_text=$(fetch_from_fedora "${checksum_url}${checksum_name}") || {
+        echo "could not download ${checksum_url}${checksum_name}" >&2
+        exit 1
+    }
+    # SHA256 (Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2) = <64 hex digits>
+    read -r name image_sha256 < <(awk '
+        $1 == "SHA256" && $2 ~ /^\(Fedora-Cloud-Base-Generic-[A-Za-z0-9._-]+[.]aarch64[.]qcow2\)$/ &&
+                $3 == "=" && $4 ~ /^[0-9a-f]+$/ && length($4) == 64 {
+            print substr($2, 2, length($2) - 2), $4
             exit
         }
-    ')
-    if [[ -z "$name" ]]; then
-        listing=$(curl -fsSL "$images_url" 2>/dev/null || true)
-        name=$(printf '%s\n' "$listing" | grep -oE 'Fedora-Cloud-Base-Generic-[^"<> ]+\.aarch64\.qcow2' | sort -u | tail -n1)
-    fi
-    [[ -n "$name" ]] || {
-        echo "could not resolve Fedora Cloud Generic qcow2 from $images_url" >&2
+    ' <<<"$checksum_text") || true
+    [[ -n "$name" && -n "$image_sha256" ]] || {
+        echo "${checksum_url}${checksum_name} has no SHA-256 for the Fedora Cloud Generic qcow2" >&2
         exit 1
     }
     image_url="${images_url}${name}"
 }
 
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
 if [[ -z "$image_file" && -z "$image_url" ]]; then
     resolve_fedora_cloud_image_url
+elif [[ -z "$image_file" ]]; then
+    echo "warning: no checksum is known for --image-url $image_url; the image is used unverified" >&2
 fi
 
 work_dir=$(mktemp -d -t dragon-q8b-qemu-vm.XXXXXX)
@@ -218,6 +259,16 @@ if [[ -z "$image_file" ]]; then
             curl -fSL --retry 3 --retry-all-errors "$image_url" -o "$cached_base.tmp"
             mv "$cached_base.tmp" "$cached_base"
         fi
+    fi
+    if [[ $dry_run -eq 0 && -n "$image_sha256" ]]; then
+        actual_sha256=$(sha256_of "$cached_base")
+        if [[ "$actual_sha256" != "$image_sha256" ]]; then
+            rm -f "$cached_base"
+            echo "checksum mismatch for $(basename "$cached_base"): got $actual_sha256, Fedora's CHECKSUM says $image_sha256" >&2
+            echo "the cached file was removed; run again to download it afresh" >&2
+            exit 1
+        fi
+        echo "Verified $(basename "$cached_base") against Fedora's CHECKSUM"
     fi
     image_file="$cached_base"
 fi
@@ -323,9 +374,11 @@ elif [[ -d "/root/repo" ]]; then
     echo "Using embedded repository scripts from /root/repo"
 fi
 
-# Install COPR and/or local packages. QEMU virt cannot boot the custom Q8B
-# kernel, so the guest installs the userspace stack and only nodeps-installs
-# dragon-q8b-support (it Requires the custom kernel).
+# Install COPR and/or local packages. The VM never boots the custom Q8B
+# kernel. From a COPR the whole bundle is installed exactly as on a board,
+# kernel included. Local RPMs come without a kernel build, so there
+# dragon-q8b-support is installed without its kernel pin, after every other
+# dependency it declares has been resolved.
 copr_target="__COPR_TARGET__"
 dnf_cmd=$(command -v dnf5 2>/dev/null || command -v dnf 2>/dev/null || echo "dnf")
 dnf_opts=(
@@ -400,7 +453,22 @@ install_local_rpms() {
         "$dnf_cmd" -y install "${dnf_opts[@]}" "${installable[@]}"
     fi
     if [[ ${#nodeps[@]} -gt 0 ]]; then
-        echo "Installing dragon-q8b-support with --nodeps (custom kernel not present in QEMU)"
+        # dragon-q8b-kernel (the pin on the custom kernel) is the only
+        # dependency that cannot be met here. Installing every other one by
+        # name proves that the rest of the bundle's dependency list resolves
+        # from Fedora and the packages above; dnf fails on the first that
+        # does not.
+        local -a requirements=()
+        local requirement
+        while IFS= read -r requirement; do
+            case "$requirement" in
+                ''|'rpmlib('*|dragon-q8b-kernel) continue ;;
+            esac
+            requirements+=("$requirement")
+        done < <(rpm -qp --nosignature --requires "${nodeps[@]}" | awk '{print $1}' | sort -u)
+        echo "Resolving the dependencies of dragon-q8b-support (all but dragon-q8b-kernel): ${requirements[*]}"
+        "$dnf_cmd" -y install "${dnf_opts[@]}" "${requirements[@]}"
+        echo "Installing dragon-q8b-support without its kernel pin (no custom kernel is built for this test)"
         # Locally built test RPMs are unsigned; Fedora 45's RPM 6 enforces
         # signatures (_pkgverify_level all) unless told not to.
         rpm -Uvh --nodeps --nosignature "${nodeps[@]}"
@@ -426,13 +494,18 @@ install_copr_userspace() {
     if [[ -x "$repo_mount/scripts/bootstrap-fedora-dragon-q8b.sh" ]]; then
         echo "Running bootstrap-fedora-dragon-q8b.sh from repository..."
         bash "$repo_mount/scripts/bootstrap-fedora-dragon-q8b.sh" --force --skip-dracut --copr "$copr" \
-            || echo "bootstrap could not install dragon-q8b-support (expected in QEMU without the custom kernel)"
+            || echo "bootstrap-fedora-dragon-q8b.sh failed; the package installation below decides the result"
     fi
     echo "Installing Fedora and Dragon Q8B userspace packages from COPR..."
     "$dnf_cmd" -y install "${dnf_opts[@]}" --skip-unavailable \
         "${userspace_fedora_pkgs[@]}" "${userspace_q8b_pkgs[@]}" || true
-    "$dnf_cmd" -y install "${dnf_opts[@]}" dragon-q8b-support \
-        || echo "dragon-q8b-support not installed (missing from COPR or requires custom kernel)"
+    # The published repository has to install the whole bundle, including the
+    # kernel that dragon-q8b-kernel pins. If this fails, a board cannot
+    # install or upgrade either.
+    "$dnf_cmd" -y install "${dnf_opts[@]}" dragon-q8b-support || {
+        echo "dragon-q8b-support and its dependencies do not install from COPR $copr" >&2
+        exit 1
+    }
 }
 
 rpm_mount=""

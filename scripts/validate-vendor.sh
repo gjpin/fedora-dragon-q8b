@@ -11,21 +11,22 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# shellcheck disable=SC1091
-source "$repo_root/config/dragon-q8b.env"
-: "${EDK2_QUALCOMM_REF:?missing EDK2_QUALCOMM_REF in config/dragon-q8b.env}"
-: "${EDK2_QUALCOMM_VERSION:?missing EDK2_QUALCOMM_VERSION in config/dragon-q8b.env}"
-: "${EDL_NG_TAG:?missing EDL_NG_TAG in config/dragon-q8b.env}"
-: "${EDL_NG_VERSION:?missing EDL_NG_VERSION in config/dragon-q8b.env}"
-
-for command in awk find grep sha256sum tar; do
-    command -v "$command" >/dev/null || {
-        echo "missing required command: $command" >&2
-        exit 1
-    }
-done
-
 die() { echo "vendor validation: $*" >&2; exit 1; }
+
+# config/dragon-q8b.env is sourced by nearly every script and rewritten by the
+# refresh job from upstream data, so it may hold nothing but plain
+# KEY=value lines: no quoting, expansion or command syntax.
+env_file="$repo_root/config/dragon-q8b.env"
+[[ -r "$env_file" ]] || die "missing $env_file"
+if bad_line=$(grep -nEv '^(#.*|[[:space:]]*|[A-Z][A-Z0-9_]*=[A-Za-z0-9._:/,+~-]*)$' "$env_file"); then
+    die "config/dragon-q8b.env has a line that is not a plain KEY=value assignment: $bad_line"
+fi
+# shellcheck disable=SC1090
+source "$env_file"
+
+for command in awk find grep sed sha256sum tar; do
+    command -v "$command" >/dev/null || die "missing required command: $command"
+done
 
 lock_value() {
     local key=$1
@@ -48,6 +49,34 @@ archive_has_license() {
         END {exit !found}
     '
 }
+
+# PATH is relative to the archive's single top-level directory.
+archive_has_file() {
+    tar -tzf "$1" | awk -v path="$2" '
+        {entry = $0; sub(/^[^\/]*\//, "", entry)}
+        entry == path {found=1}
+        END {exit !found}
+    '
+}
+
+check_lock_value() {
+    local key=$1 expected=$2 actual
+    actual=$(lock_value "$key")
+    [[ "$actual" == "$expected" ]] || \
+        die "packaging/inputs.lock $key is '$actual', config/dragon-q8b.env has '$expected'"
+}
+
+# Pins written by the refresh job from upstream data.
+commit_re='^[0-9a-f]{40}$'
+[[ "$RADXA_FIRMWARE_REF" =~ $commit_re ]] || die "RADXA_FIRMWARE_REF is not a commit id"
+[[ "$RADXA_OVERLAYS_REF" =~ $commit_re ]] || die "RADXA_OVERLAYS_REF is not a commit id"
+[[ "$ARMBIAN_REF" =~ $commit_re ]] || die "ARMBIAN_REF is not a commit id"
+[[ "$FEDORA_KERNEL_COMMIT" =~ $commit_re ]] || die "FEDORA_KERNEL_COMMIT is not a commit id"
+[[ "$FEDORA_KERNEL_VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || die "FEDORA_KERNEL_VERSION is not a kernel version"
+[[ "${FEDORA_KERNEL_NVR:-}" == "kernel-${FEDORA_KERNEL_VERSION}-"?* ]] || \
+    die "FEDORA_KERNEL_NVR does not name a kernel-${FEDORA_KERNEL_VERSION} build"
+[[ "$RADXA_FIRMWARE_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "RADXA_FIRMWARE_VERSION is not a version"
+[[ "$ALSA_UCM_VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || die "ALSA_UCM_VERSION is not a release tag"
 
 manifest="$repo_root/vendor/SHA256SUMS"
 [[ -r "$manifest" ]] || die "missing vendor manifest: $manifest"
@@ -93,6 +122,24 @@ tar -tzf "$alsa_archive" >/dev/null || die "invalid ALSA UCM archive"
 archive_has_license "$firmware_archive" || die "Radxa firmware archive has no license file"
 archive_has_license "$overlays_archive" || die "Radxa overlays archive has no license file"
 archive_has_license "$alsa_archive" || die "ALSA UCM archive has no license file"
+# dragon-q8b-firmware ships both of Radxa's licence statements.
+archive_has_file "$firmware_archive" LICENSE || die "Radxa firmware archive has no top-level LICENSE"
+archive_has_file "$firmware_archive" debian/copyright || die "Radxa firmware archive has no debian/copyright"
+# The RPM version is Radxa's package version in the vendored commit.
+archive_firmware_version=$(tar -xzOf "$firmware_archive" \
+    "radxa-firmware-${RADXA_FIRMWARE_REF}/debian/changelog" | \
+    sed -n '1s/^radxa-firmware (\([^)]*\)).*/\1/p')
+[[ "$archive_firmware_version" == "$RADXA_FIRMWARE_VERSION" ]] || \
+    die "RADXA_FIRMWARE_VERSION is $RADXA_FIRMWARE_VERSION, the vendored archive is ${archive_firmware_version:-unknown}"
+check_lock_value fedora_release "$FEDORA_RELEASE"
+check_lock_value fedora_kernel_commit "$FEDORA_KERNEL_COMMIT"
+check_lock_value fedora_kernel_version "$FEDORA_KERNEL_VERSION"
+check_lock_value fedora_kernel_nvr "$FEDORA_KERNEL_NVR"
+check_lock_value radxa_firmware_ref "$RADXA_FIRMWARE_REF"
+check_lock_value radxa_firmware_version "$RADXA_FIRMWARE_VERSION"
+check_lock_value radxa_overlays_ref "$RADXA_OVERLAYS_REF"
+check_lock_value alsa_ucm_version "$ALSA_UCM_VERSION"
+check_lock_value armbian_ref "$ARMBIAN_REF"
 check_lock_hash radxa_firmware_archive_sha256 \
     "vendor/radxa/firmware/radxa-firmware-${RADXA_FIRMWARE_REF}.tar.gz"
 check_lock_hash radxa_overlays_archive_sha256 \

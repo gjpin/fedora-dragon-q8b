@@ -6,7 +6,16 @@ Wants=network-online.target
 ConditionPathExists=/var/lib/dragon-q8b-qnn/accepted-license-sha256
 
 [Service]
-Type=oneshot
+# Type=exec rather than oneshot: systemd refuses RestartForceExitStatus= for
+# oneshot services.
+Type=exec
 Nice=10
-TimeoutStartSec=infinity
 ExecStart=/usr/libexec/dragon-q8b-qnn-sync install
+# dragon-q8b-qnn-sync exits with 75 only when the download itself failed.
+# That is retried, first after ten minutes and then with a growing delay up
+# to twice a day. Every other failure (checksum or license mismatch, full
+# disk) stays failed until the next package update or a manual install.
+RestartForceExitStatus=75
+RestartSec=10min
+RestartSteps=6
+RestartMaxDelaySec=12h

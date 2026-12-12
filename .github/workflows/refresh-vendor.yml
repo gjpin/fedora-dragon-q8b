@@ -5,10 +5,18 @@ on:
     - cron: '17 3 * * *'
   workflow_dispatch:
 
+# Nothing here writes to main. A refresh goes to a bot branch with a pull
+# request; merging that is what publishes.
 permissions:
   contents: write
-  actions: write
   pull-requests: write
+
+# Job containers run steps with "sh -e" unless told otherwise. Naming bash
+# gives every step "bash -eo pipefail", so a failing command in a pipeline
+# fails the step.
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: dragon-q8b-vendor-refresh
@@ -18,7 +26,10 @@ jobs:
   refresh:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
-    container: fedora:45
+    # Pinned by digest like the actions below. To update, take the digest of
+    # the multi-arch index (docker buildx imagetools inspect fedora:45) and
+    # change it in all three workflows.
+    container: fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c # fedora:45
     steps:
       - name: Install refresh and kernel verification tools
         run: |
@@ -26,7 +37,7 @@ jobs:
             bash coreutils curl git git-lfs jq binutils ShellCheck tar xz unzip python3 gh rsync \
             findutils diffutils grep sed awk gzip patch bc \
             fedpkg fedora-packager rpm-build rpmdevtools kernel-rpm-macros python3-devel \
-            make gcc flex bison dtc openssl systemd-rpm-macros \
+            make gcc flex bison dtc openssl systemd-rpm-macros kernel-devel \
             openssl-devel elfutils-libelf-devel dwarves perl-interpreter
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,38 +50,50 @@ jobs:
           git -C "$repo_root" rev-parse --show-toplevel
           git -C "$repo_root" lfs install --local
           git -C "$repo_root" lfs pull
-      - name: Refresh and validate vendored inputs
+      - name: Refresh vendored inputs
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           git fetch origin main
           git switch -C main origin/main
           bash scripts/refresh-vendor.sh --output "$RUNNER_TEMP/refresh.env"
-          bash scripts/validate-vendor.sh
-          shellcheck scripts/*.sh \
-            packaging/boot/dragon-q8b-bt-address \
-            packaging/boot/dragon-q8b-refresh-boot \
-            packaging/boot/dragon-q8b-cmdline \
-            packaging/boot/dragon-q8b-thermal \
-            packaging/boot/50-dragon-q8b.install \
-            packaging/boot/91-dragon-q8b.install \
-            packaging/boot/96-dragon-q8b.install \
-            packaging/alsa/dragon-q8b-ucm-link \
-            packaging/overlays/dragon-q8b-overlay \
-            packaging/qnn/dragon-q8b-qnn-sync \
-            packaging/qnn/dragon-q8b-qnn.sh
           git diff --check
-      # A new Fedora kernel or Armbian queue only lands on main if the patch
-      # queue applies, Fedora %prep/config accepts it, the Q8B DTB builds and
-      # takes every overlay, and the patched sources compile.
+      # main only moves when a pull request is merged, so the same upstream
+      # state comes back every night until then. A refresh that a bot branch
+      # already holds is not verified and proposed a second time.
+      - name: Check whether this refresh is already proposed
+        id: known
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          result=new
+          if [[ "$(bash scripts/propose-refresh.sh status --branch bot/vendor-refresh)" == same ]]; then
+            result=proposed
+            echo 'bot/vendor-refresh already holds this refresh. Nothing to do.'
+          elif [[ "$(bash scripts/propose-refresh.sh status --branch bot/kernel-refresh)" == same ]]; then
+            result=blocked
+            echo 'bot/kernel-refresh already holds this kernel candidate, which failed verification.'
+          fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+      # A new Fedora kernel or Armbian queue is only proposed for main if the
+      # patch queue applies, Fedora %prep/config accepts it, the Q8B DTB builds
+      # and takes every overlay, and the patched sources compile.
       - name: Verify kernel candidate
         id: kernel
+        if: steps.known.outputs.result != 'proposed'
+        env:
+          KNOWN: ${{ steps.known.outputs.result }}
         run: |
           # shellcheck disable=SC1091
           source "$RUNNER_TEMP/refresh.env"
           if [[ "${KERNEL_CHANGED:-0}" != 1 ]]; then
             echo 'Kernel inputs unchanged.'
             echo "result=unchanged" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$KNOWN" == blocked ]]; then
+            echo "result=fail" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Kernel refresh still blocked::Fedora kernel ${FEDORA_KERNEL_VERSION} (${FEDORA_KERNEL_COMMIT}) with Armbian ${ARMBIAN_REF} failed verify-kernel-build.sh in an earlier run and has not changed. The candidate is on bot/kernel-refresh."
             exit 0
           fi
           rc=0
@@ -105,68 +128,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git switch -C bot/kernel-refresh
-          git add -A vendor config/dragon-q8b.env config/armbian-sc8280xp-edge-patches.list \
-            config/armbian-sc8280xp-edge-patches.sha256 packaging/inputs.lock packaging/qnn
-          git commit -m 'chore: refresh kernel inputs (blocked, needs review)'
-
-          # Never overwrite work a maintainer pushed to the branch: only a
-          # branch that holds nothing but this workflow's own commits is
-          # replaced, and only when the candidate actually differs.
-          push=1
-          if git fetch --quiet origin '+refs/heads/bot/kernel-refresh:refs/remotes/origin/bot/kernel-refresh' 2>/dev/null; then
-            manual=$(git log --format='%ae' origin/main..origin/bot/kernel-refresh | \
-              grep -Fv 'github-actions[bot]@users.noreply.github.com' | head -n1 || true)
-            if [[ -n "$manual" ]]; then
-              push=0
-              echo '::warning title=Kernel refresh branch left alone::bot/kernel-refresh has commits from a maintainer, so the nightly candidate was not pushed over them. Merge or delete the branch to resume.'
-            elif [[ "$(git rev-parse 'HEAD^{tree}')" == "$(git rev-parse 'origin/bot/kernel-refresh^{tree}')" ]]; then
-              push=0
-              echo 'bot/kernel-refresh already holds this candidate.'
+          report="$RUNNER_TEMP/kernel-verify/patch-status.tsv"
+          body="$RUNNER_TEMP/kernel-refresh-pr.md"
+          {
+            echo 'The nightly refresh found new kernel inputs that do not pass `scripts/verify-kernel-build.sh`.'
+            echo 'Main keeps the previous kernel pins until this is resolved.'
+            echo
+            echo 'To fix it, push commits to this branch (the nightly job stops replacing the branch'
+            echo 'once it has a commit that is not its own) and merge:'
+            echo
+            echo '- a patch that no longer applies: add a reviewed rebase under'
+            echo '  `config/armbian-sc8280xp-edge-overrides/` with its upstream checksum in'
+            echo '  `config/armbian-sc8280xp-edge-overrides.sha256`;'
+            echo '- a patch that should be dropped: add it to'
+            echo '  `config/armbian-sc8280xp-edge-patches.exclude` and run'
+            echo '  `scripts/apply-armbian-excludes.sh`, which updates the list, manifests and lock;'
+            echo '- a new kernel option: set it in `config/kernel-local`.'
+            echo
+            echo 'Check the result with `scripts/verify-kernel-build.sh --work DIR --compile`.'
+            echo 'Merging publishes the packages to COPR.'
+            echo
+            if [[ -r "$report" ]]; then
+              echo '```'
+              grep -E 'REVIEW_REQUIRED|^summary' "$report" || true
+              echo '```'
             fi
-          fi
-          if [[ "$push" -eq 1 ]]; then
-            git push --force origin HEAD:bot/kernel-refresh
-
-            report="$RUNNER_TEMP/kernel-verify/patch-status.tsv"
-            body="$RUNNER_TEMP/kernel-refresh-pr.md"
-            {
-              echo 'The nightly refresh found new kernel inputs that do not pass `scripts/verify-kernel-build.sh`.'
-              echo 'Main keeps the previous kernel pins until this is resolved.'
-              echo
-              echo 'To fix it, push commits to this branch (the nightly job stops replacing the branch'
-              echo 'once it has a commit that is not its own) and merge:'
-              echo
-              echo '- a patch that no longer applies: add a reviewed rebase under'
-              echo '  `config/armbian-sc8280xp-edge-overrides/` with its upstream checksum in'
-              echo '  `config/armbian-sc8280xp-edge-overrides.sha256`;'
-              echo '- a patch that should be dropped: add it to'
-              echo '  `config/armbian-sc8280xp-edge-patches.exclude` and run'
-              echo '  `scripts/apply-armbian-excludes.sh`, which updates the list, manifests and lock;'
-              echo '- a new kernel option: set it in `config/kernel-local`.'
-              echo
-              echo 'Check the result with `scripts/verify-kernel-build.sh --work DIR --compile`.'
-              echo 'Merging publishes the packages to COPR.'
-              echo
-              if [[ -r "$report" ]]; then
-                echo '```'
-                grep -E 'REVIEW_REQUIRED|^summary' "$report" || true
-                echo '```'
-              fi
-              echo
-              echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            } > "$body"
-            pr=$(gh pr list --head bot/kernel-refresh --base main --state open --json number --jq '.[0].number // empty')
-            if [[ -n "$pr" ]]; then
-              gh pr edit "$pr" --body-file "$body"
-            else
-              gh pr create --base main --head bot/kernel-refresh \
-                --title 'Kernel inputs refresh needs review' --body-file "$body" || \
-                echo '::warning::Could not open a pull request (allow GitHub Actions to create pull requests in the repository settings). The candidate is on branch bot/kernel-refresh.'
-            fi
-          fi
+            echo
+            echo "Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          } > "$body"
+          # Leaves a branch with a maintainer's commits alone, and a branch
+          # that already holds this candidate as it is.
+          bash scripts/propose-refresh.sh push --branch bot/kernel-refresh \
+            --title 'Kernel inputs refresh needs review' \
+            --message 'chore: refresh kernel inputs (blocked, needs review)' \
+            --body-file "$body"
       - name: Refresh everything except the held kernel inputs
         if: steps.kernel.outputs.result == 'fail' || steps.kernel.outputs.result == 'infra'
         env:
@@ -177,42 +172,59 @@ jobs:
           git reset --quiet --hard origin/main
           git clean -fdq -- vendor config packaging
           bash scripts/refresh-vendor.sh --hold-kernel --output "$RUNNER_TEMP/refresh.env"
-          bash scripts/validate-vendor.sh
-      - name: Commit vendor refresh and start build-publish
+      # The kernel has its own hold-and-review path above. Everything else is
+      # checked and built here, on the exact tree that is about to be
+      # proposed, so an upstream change that breaks a support package (a
+      # renamed Radxa patch, a moved firmware file, a dropped overlay) stops
+      # this run before a pull request is opened for it. It runs after the
+      # kernel steps because ci-checks.sh also checks the Armbian queue: a
+      # kernel candidate that fails there has to reach its own pull request,
+      # not end the run here.
+      - name: Check and build the support packages from the refreshed inputs
+        if: steps.known.outputs.result != 'proposed'
+        run: |
+          bash scripts/ci-checks.sh || {
+            echo "::error title=Vendor refresh blocked::The refreshed inputs do not pass scripts/ci-checks.sh. No pull request was opened for them; main keeps its current pins until the packaging is adapted."
+            exit 1
+          }
+      # Refreshes are never committed to main from here. They wait on
+      # bot/vendor-refresh as a pull request: merging it is the push to main
+      # that builds and publishes, at a time a maintainer chooses.
+      - name: Propose the refresh as a pull request
+        if: steps.known.outputs.result != 'proposed'
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           KERNEL_RESULT: ${{ steps.kernel.outputs.result }}
         run: |
-          if [[ -n "$(git status --short --untracked-files=all -- \
-              vendor config/dragon-q8b.env \
-              config/armbian-sc8280xp-edge-patches.sha256 \
-              config/armbian-sc8280xp-edge-patches.list packaging/inputs.lock \
-              packaging/qnn)" ]]; then
-            git config user.name github-actions[bot]
-            git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-            git add -A vendor config/dragon-q8b.env \
-              config/armbian-sc8280xp-edge-patches.sha256 \
-              config/armbian-sc8280xp-edge-patches.list packaging/inputs.lock \
-              packaging/qnn
-            git commit -m 'chore: refresh vendored Dragon Q8B inputs'
-            git push origin HEAD:main
-            echo "Pushed vendor refresh $(git rev-parse HEAD) to main"
-            # Token pushes do not start other workflows; dispatch explicitly.
-            gh workflow run build-publish.yml --ref main
-          else
-            echo 'Vendored inputs are already current.'
+          result=current
+          if bash scripts/propose-refresh.sh changed; then
+            result=$(bash scripts/propose-refresh.sh push --branch bot/vendor-refresh \
+              --title 'Refresh vendored Dragon Q8B inputs' \
+              --message 'chore: refresh vendored Dragon Q8B inputs' \
+              --kernel-result "$KERNEL_RESULT" \
+              --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" |
+              tee /dev/stderr | tail -n 1)
           fi
+          case "$result" in
+            pushed)
+              echo "::notice title=Vendor refresh waiting for review::New inputs are on bot/vendor-refresh. Merge its pull request to publish them."
+              ;;
+            current)
+              echo 'Vendored inputs are already current.'
+              # A pull request for inputs that main has by now, or that
+              # upstream took back, has nothing left to propose. With the
+              # kernel inputs held back this run did not look at all of
+              # upstream, so an open pull request stays.
+              if [[ "$KERNEL_RESULT" == pass || "$KERNEL_RESULT" == unchanged ]]; then
+                bash scripts/propose-refresh.sh close --branch bot/vendor-refresh \
+                  --comment 'Closed: main already has the current upstream inputs.'
+              fi
+              ;;
+          esac
           # A passing or unchanged kernel supersedes an open blocked-candidate
           # pull request, unless a maintainer is working on that branch.
           if [[ "$KERNEL_RESULT" == pass || "$KERNEL_RESULT" == unchanged ]]; then
-            manual=
-            if git fetch --quiet origin '+refs/heads/bot/kernel-refresh:refs/remotes/origin/bot/kernel-refresh' 2>/dev/null; then
-              manual=$(git log --format='%ae' origin/main..origin/bot/kernel-refresh | \
-                grep -Fv 'github-actions[bot]@users.noreply.github.com' | head -n1 || true)
-            fi
-            while IFS= read -r n; do
-              [[ -n "$n" && -z "$manual" ]] || continue
-              gh pr close "$n" --delete-branch \
-                --comment 'Superseded: the current kernel inputs verify and are on main.'
-            done < <(gh pr list --head bot/kernel-refresh --base main --state open --json number --jq '.[].number')
+            bash scripts/propose-refresh.sh close --branch bot/kernel-refresh \
+              --comment 'Superseded: the current kernel inputs verify. They are on main or in the vendor refresh pull request.'
           fi

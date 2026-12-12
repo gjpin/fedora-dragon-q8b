@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-overlay_dir=/usr/share/dragon-q8b/overlays
-conf=/etc/dragon-q8b/overlays.conf
+overlay_dir=${DRAGON_Q8B_OVERLAY_DIR:-/usr/share/dragon-q8b/overlays}
+conf=${DRAGON_Q8B_OVERLAYS_CONF:-/etc/dragon-q8b/overlays.conf}
 
 usage() {
     cat <<'EOF'
@@ -11,7 +11,8 @@ Usage: dragon-q8b-overlay enable|disable|list [NAME...]
 Enable or disable Dragon Q8B device-tree overlays and re-run kernel-install
 so fdtoverlay can merge them into the Q8B DTB.
 
-Names may be overlay basenames (without .dtbo) or short aliases.
+Names may be overlay basenames (without .dtbo) or a unique ending of one,
+such as "uart4" for sc8280xp-uart4.
 EOF
 }
 
@@ -54,8 +55,12 @@ write_enabled() {
     mv "$tmp" "$conf"
 }
 
+# Print the overlay NAME refers to: an exact basename, or the only overlay
+# whose name ends in -NAME. A short name that fits several overlays (for
+# example "spidev") is an error naming the candidates.
 resolve_name() {
     local want=$1 name
+    local -a matches=()
     want=${want%.dtbo}
     if [[ -f "$overlay_dir/${want}.dtbo" ]]; then
         printf '%s\n' "$want"
@@ -64,10 +69,14 @@ resolve_name() {
     while IFS= read -r name; do
         [[ -n "$name" ]] || continue
         case "$name" in
-            *-"$want"|"$want") printf '%s\n' "$name"; return 0 ;;
+            *-"$want") matches+=("$name") ;;
         esac
     done < <(list_available)
-    return 1
+    case ${#matches[@]} in
+        0) die "unknown overlay: $want" ;;
+        1) printf '%s\n' "${matches[0]}" ;;
+        *) die "\"$want\" matches several overlays (${matches[*]}); use the full name" ;;
+    esac
 }
 
 refresh_kernels() {
@@ -99,8 +108,14 @@ case "$command" in
         while IFS= read -r name; do
             [[ -n "$name" ]] && selected["$name"]=1
         done < <(read_enabled)
+        # Resolve every name before reporting anything: one bad name stops
+        # the whole command, and nothing may look enabled when it was not.
+        resolved_names=()
         for raw in "$@"; do
-            resolved=$(resolve_name "$raw") || die "unknown overlay: $raw"
+            resolved=$(resolve_name "$raw")
+            resolved_names+=("$resolved")
+        done
+        for resolved in "${resolved_names[@]}"; do
             if [[ "$command" == enable ]]; then
                 selected["$resolved"]=1
                 log "enabled $resolved"

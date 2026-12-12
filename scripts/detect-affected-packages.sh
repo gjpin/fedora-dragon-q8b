@@ -18,8 +18,8 @@ Options:
 
 Known packages:
   kernel, dragon-q8b-firmware, dragon-q8b-boot, dragon-q8b-overlays,
-  dragon-q8b-alsa-ucm, dragon-q8b-fastrpc, edl-ng, dragon-q8b-edk2, dragon-q8b-qnn,
-  dragon-q8b-kernel, dragon-q8b-support
+  dragon-q8b-alsa-ucm, dragon-q8b-fastrpc, edl-ng, dragon-q8b-edk2,
+  dragon-q8b-qnn, dragon-q8b-kernel, dragon-q8b-support
 EOF
 }
 
@@ -50,7 +50,11 @@ normalize_pkg_name() {
         qnn|dragon-q8b-qnn) echo "dragon-q8b-qnn" ;;
         kernel-meta|dragon-q8b-kernel) echo "dragon-q8b-kernel" ;;
         meta|support|dragon-q8b-support) echo "dragon-q8b-support" ;;
-        *) echo "$1" ;;
+        *)
+            # A misspelt name must not turn into "nothing to build".
+            echo "unknown package: $1 (known: ${ALL_PACKAGES[*]}, all, non-kernel, none, auto)" >&2
+            return 1
+            ;;
     esac
 }
 
@@ -111,12 +115,19 @@ declare -A selected_packages=()
 
 select_pkg() {
     local pkg
-    pkg=$(normalize_pkg_name "$1")
+    pkg=$(normalize_pkg_name "$1") || exit 2
     selected_packages["$pkg"]=1
 }
 
-# Handle explicit packages request
+# Handle explicit packages request. Every name is checked first, so a typo
+# next to "all", "none" or "auto" is not skipped by the early exits below.
 if [[ ${#explicit_packages[@]} -gt 0 ]]; then
+    for item in "${explicit_packages[@]}"; do
+        case "$item" in
+            all|non-kernel|none|auto) ;;
+            *) normalize_pkg_name "$item" >/dev/null || exit 2 ;;
+        esac
+    done
     for item in "${explicit_packages[@]}"; do
         if [[ "$item" == "all" ]]; then
             mode_all=1
@@ -200,10 +211,11 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 packaging/fastrpc/*)
                     select_pkg dragon-q8b-fastrpc
                     ;;
-                packaging/edl-ng/*|vendor/edl-ng/*|vendor/armbian/extensions/*)
+                packaging/edl-ng/*|vendor/edl-ng/*)
                     select_pkg edl-ng
                     ;;
-                packaging/edk2/*|vendor/radxa/edk2/*)
+                # The Armbian extension holds the SPI NOR write routine.
+                packaging/edk2/*|vendor/radxa/edk2/*|vendor/armbian/extensions/*)
                     select_pkg dragon-q8b-edk2
                     ;;
                 packaging/qnn/*|scripts/qairt-catalog.sh)
@@ -215,7 +227,7 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 packaging/meta/*)
                     select_pkg dragon-q8b-support
                     ;;
-                config/kernel-local)
+                config/kernel-local|config/kernel-patches/*)
                     select_pkg kernel
                     select_pkg dragon-q8b-kernel
                     ;;
@@ -228,14 +240,19 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 config/dragon-q8b.env)
                     # Inspect changed env lines if possible
                     if [[ -n "$base_ref" ]] && git rev-parse --verify "$base_ref" >/dev/null 2>&1; then
-                        env_diff=$(git diff "$base_ref" "$head_ref" -- config/dragon-q8b.env 2>/dev/null || true)
-                        if grep -Eq 'RADXA_FIRMWARE' <<< "$env_diff"; then select_pkg dragon-q8b-firmware; fi
-                        if grep -Eq 'RADXA_OVERLAYS' <<< "$env_diff"; then select_pkg dragon-q8b-overlays; fi
-                        if grep -Eq 'ALSA_UCM' <<< "$env_diff"; then select_pkg dragon-q8b-alsa-ucm; fi
-                        if grep -Eq 'EDL_NG' <<< "$env_diff"; then select_pkg edl-ng; fi
-                        if grep -Eq 'EDK2_QUALCOMM' <<< "$env_diff"; then select_pkg dragon-q8b-edk2; fi
-                        if grep -Eq 'QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
-                        if grep -Eq 'ARMBIAN|FEDORA_KERNEL' <<< "$env_diff"; then
+                        # Only the lines that changed count. The context
+                        # lines and hunk headers of a diff name the pins next
+                        # to them, and would make an ALSA UCM bump rebuild
+                        # the kernel.
+                        env_diff=$(git diff -U0 "$base_ref" "$head_ref" -- config/dragon-q8b.env 2>/dev/null |
+                            grep -E '^[+-][A-Z0-9_]+=' || true)
+                        if grep -Eq '^[+-]RADXA_FIRMWARE' <<< "$env_diff"; then select_pkg dragon-q8b-firmware; fi
+                        if grep -Eq '^[+-]RADXA_OVERLAYS' <<< "$env_diff"; then select_pkg dragon-q8b-overlays; fi
+                        if grep -Eq '^[+-]ALSA_UCM' <<< "$env_diff"; then select_pkg dragon-q8b-alsa-ucm; fi
+                        if grep -Eq '^[+-]EDL_NG' <<< "$env_diff"; then select_pkg edl-ng; fi
+                        if grep -Eq '^[+-]EDK2_QUALCOMM' <<< "$env_diff"; then select_pkg dragon-q8b-edk2; fi
+                        if grep -Eq '^[+-]QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
+                        if grep -Eq '^[+-](ARMBIAN|FEDORA_KERNEL)' <<< "$env_diff"; then
                             select_pkg kernel
                             select_pkg dragon-q8b-kernel
                         fi
@@ -263,6 +280,10 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                                 radxa_overlays*) select_pkg dragon-q8b-overlays ;;
                                 alsa_ucm*) select_pkg dragon-q8b-alsa-ucm ;;
                                 qairt*) select_pkg dragon-q8b-qnn ;;
+                                edl_ng*) select_pkg edl-ng ;;
+                                # Before armbian*: the extension is not a
+                                # kernel input.
+                                edk2_qualcomm*|armbian_edk2_extension*) select_pkg dragon-q8b-edk2 ;;
                                 armbian*|patch_manifest*|fedora_kernel*)
                                     select_pkg kernel
                                     select_pkg dragon-q8b-kernel

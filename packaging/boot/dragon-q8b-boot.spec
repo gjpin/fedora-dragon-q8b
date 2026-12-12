@@ -108,6 +108,15 @@ fi
 %{_presetdir}/50-dragon-q8b.preset
 
 %changelog
+* Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-8
+- Put the BLS devicetree line right after initrd. Fedora's GRUB stops reading
+  an entry at its first blank line, and the line used to be appended below the
+  blank line kernel-install leaves, so every Q8B kernel booted the firmware's
+  built-in device tree.
+- Mark the installed Q8B DTB with /chosen/radxa,dtb-fixup-applied so Radxa's
+  UEFI Device Tree Auto Fixup leaves it alone instead of adding the x13s
+  compatible, shrinking the PCIe windows and deleting the QPS615 Ethernet nodes.
+
 * Thu Dec 10 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-7
 - Move the default-boot-entry guard to 96-dragon-q8b.install. Fedora's
   95-set-boot-entry.install is what makes a new kernel the default, so the

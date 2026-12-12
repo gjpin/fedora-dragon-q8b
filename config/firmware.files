@@ -3,6 +3,8 @@
 # Lines ending in / are copied recursively. Lines starting with optional: are
 # installed when present. The AudioReach topology is not listed: Fedora
 # qcom-firmware ships radxa/dragon-q8b/SC8280XP-Radxa-Dragon-Q8B-tplg.bin.xz.
+# The spec only adds the link the sound driver needs to find it,
+# qcom/sc8280xp/SC8280XP-Radxa-Dragon-Q8B-tplg.bin.xz.
 #
 # Do not own all of /usr/lib/firmware/qcom/sc8280xp/: Fedora qcom-firmware
 # owns LENOVO/21BX/ GPU ZAP that the DTS reuses. Do not ship the generic

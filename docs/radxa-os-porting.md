@@ -19,9 +19,9 @@ board. Its relevant platform contract is:
 | Display/media | Adreno display pipeline, DP/HDMI bridge, Iris/VPU firmware | DRM/MSM, DP, bridge, Iris/Venus configuration and firmware |
 | Storage | UFS, NVMe, and microSD | Fedora UFS, PCIe, MMC, and storage drivers built into or shipped by the kernel |
 | Ethernet | QPS615/TC9564 PCIe switch and two 2.5GbE ports | Q8B DT plus TC956X, XPCS, stmmac, and QCA808x changes from the pinned queue |
-| Expansion | Q8B GPIO/I²C/SPI/UART muxes and PCIe FPC | Radxa overlays plus local FPC PCIe overlay; enable with `dragon-q8b-overlay` |
+| Expansion | Q8B GPIO/I²C/SPI/UART muxes and PCIe FPC | Radxa overlays plus local FPC PCIe overlay, and a local `no-ufs` overlay for boards without a UFS module; enable with `dragon-q8b-overlay` |
 | Wi-Fi/Bluetooth | Qualcomm radio firmware and M.2 E-key controller setup (no modem/`rmtfs`) | Fedora firmware and `bluez`. The device tree enables the E-key PCIe lane and leaves its UART disabled, so Bluetooth needs a card that attaches it over USB. `dragon-q8b-bt.service` gives a controller without an address a deterministic locally-administered one and leaves factory addresses alone |
-| NPU / FastRPC | Hexagon DSP FastRPC runtime | Fedora's `fastrpc` and `fastrpc-services` plus `dragon-q8b-fastrpc` DSP search paths; upstream udev 0640 + group `fastrpc` |
+| NPU / FastRPC | Hexagon DSP FastRPC runtime | Fedora's `fastrpc` and `fastrpc-services` plus the `dragon-q8b-fastrpc` board entry in `/usr/share/hexagon-dsp/conf.d`, which points programs and the `adsprpcd`/`cdsprpcd` services at the DSP libraries; upstream udev 0640 + group `fastrpc` |
 | AI Acceleration | Qualcomm QAIRT/QNN SDK | `dragon-q8b-qnn` (Recommends) downloads the checksum-pinned Software Center Community Edition after explicit license acceptance and validates the SC8280XP HTP v68 backend |
 | Thermal & Cooling | `rsetup` thermal governor modes (`step_wise`, `power_allocator`) | Active cooling (Heatsink 6845B fan) managed autonomously by ADSP firmware (`qcadsp8280.mbn`). Fedora's kernel builds `step_wise` (its default), `fair_share` and `user_space` but not `power_allocator`, so the default stays `step_wise`; `dragon-q8b-thermal` selects any governor the running kernel offers, applied by a oneshot service and a udev rule for late thermal zones. |
 
@@ -41,20 +41,27 @@ and only the Q8B profiles plus the conf.d lookup files are packaged.
 
 ## Kernel refresh flow
 
-1. `refresh-vendor.sh` resolves the latest Radxa firmware, overlay, ALSA UCM,
-   and Fedora `f45` kernel dist-git refs, plus the last Armbian commit that
-   touched `sc8280xp-edge`. The Armbian queue is every patch in that directory
+1. `refresh-vendor.sh` resolves the latest Radxa firmware, overlay and ALSA
+   UCM refs, the last Armbian commit that touched `sc8280xp-edge`, and the
+   newest kernel Fedora has released as a stable update for Fedora 45 (from
+   Bodhi, with the dist-git commit Koji built it from; never an older build
+   than the current pin). The Armbian queue is every patch in that directory
    except `config/armbian-sc8280xp-edge-patches.exclude`, and it includes
-   Armbian's Q8B board DTS series.
+   Armbian's Q8B board DTS series. Every value taken from upstream is checked
+   against a strict pattern before it is written to a file that scripts
+   source. The workflow never commits to `main`: a refresh goes to the
+   branch `bot/vendor-refresh` with a pull request, and merging it publishes.
+   Before that it runs `scripts/ci-checks.sh`, which builds every support
+   package from the refreshed tree; if that fails, no pull request is opened.
 2. If any kernel input changed, the vendor workflow runs
    `verify-kernel-build.sh --compile` (steps 3-5 below, a Q8B DTB compile with
    content checks, an apply test of every packaged overlay, and a compile of
    the patched sources with Fedora's aarch64 config). Only a passing candidate
-   is committed to `main`; a failing one goes to the `bot/kernel-refresh` pull
-   request and `main` is refreshed with `--hold-kernel`, so
-   firmware/overlay/ALSA/QAIRT updates are not blocked. Fixes pushed to that
-   branch are not overwritten by later nightly runs, and a failure to reach
-   Fedora's sources only postpones the kernel refresh.
+   is part of the `bot/vendor-refresh` pull request; a failing one goes to
+   the `bot/kernel-refresh` pull request and the rest is refreshed with
+   `--hold-kernel`, so firmware/overlay/ALSA/QAIRT updates are not blocked.
+   Fixes pushed to either branch are not overwritten by later nightly runs,
+   and a failure to reach Fedora's sources only postpones the kernel refresh.
 3. `prepare-kernel-source.sh` checks out the pinned Fedora kernel dist-git
    commit, verifies the local Armbian SC8280XP queue (substituting reviewed
    rebases from `config/armbian-sc8280xp-edge-overrides/` when the upstream
@@ -65,15 +72,17 @@ and only the Q8B profiles plus the conf.d lookup files are packaged.
 4. `check-patch-redundancy.sh` prepares an unmodified Fedora source tree,
    applies Fedora's own kernel patch, and checks each Armbian patch in both
    directions. It stops on patches that are partially upstream or otherwise
-   require semantic review.
+   require semantic review. The repository's own patches in
+   `config/kernel-patches/` (device-tree fixes Armbian does not carry yet)
+   are checked the same way after the queue.
 5. The Fedora kernel config fragment enables the board's Qualcomm remoteproc,
    PCIe/UFS/MMC, SoundWire/audio, DRM/display, Iris/VPU, networking, GPIO,
    serial, I²C, and SPI paths.
 6. Pull-request CI builds source RPMs in Fedora 45 from the pinned Fedora
    kernel source plus the vendored Radxa/Armbian inputs. Path-filtered
-   pushes to `main` also run QEMU E2E. COPR publish is a manual
-   `workflow_dispatch` or the vendor refresh workflow, after the SRPM gate
-   succeeds. The kernel build ID and support-package release include the
+   pushes to `main` (including merged pull requests, which is how a
+   vendor refresh lands) and a manual `workflow_dispatch` also run QEMU E2E and
+   then publish the affected packages to COPR. The kernel build ID and support-package release include the
    workflow run and attempt numbers, so rebuilt content cannot collide with an
    older COPR NVR.
 7. A maintainer must still validate the physical board. Board-owned kernel
