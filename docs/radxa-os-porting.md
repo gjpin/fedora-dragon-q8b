@@ -25,11 +25,17 @@ board. Its relevant platform contract is:
 | AI Acceleration | Qualcomm QAIRT/QNN SDK | `dragon-q8b-qnn` (Recommends) downloads the checksum-pinned Software Center Community Edition after explicit license acceptance and validates the SC8280XP HTP v68 backend |
 | Thermal & Cooling | `rsetup` thermal governor modes (`step_wise`, `power_allocator`) | Active cooling (Heatsink 6845B fan) managed autonomously by ADSP firmware (`qcadsp8280.mbn`). Fedora's kernel builds `step_wise` (its default), `fair_share` and `user_space` but not `power_allocator`, so the default stays `step_wise`; `dragon-q8b-thermal` selects any governor the running kernel offers, applied by a oneshot service and a udev rule for late thermal zones. |
 
-The SPI NOR updater is taken from Armbian's `extensions/radxa-edk2-spinor.sh`
-at the pinned `ARMBIAN_REF`; the firmware images come from the pinned
-`edk2-qualcomm` tarball, and `edl-ng` is built from source in this repository
-with vendored NuGet dependencies. Updating in-band requires a booted Q8B
-kernel with `CONFIG_MTD_QCOM_SCM_STORAGE`; a hard-bricked board must be flashed
+RadxaOS updates the SPI NOR firmware with the `edk2-radxa-dragon-q8b` package
+and `edl-ng`. Here that is the `dragon-q8b-edk2` package: the
+firmware images come from the pinned `edk2-qualcomm` release, the write
+routine is `write_uboot_platform_mtd()` from Armbian's
+`extensions/radxa-edk2-spinor.sh` at the pinned `ARMBIAN_REF`, and `edl-ng` is
+built from source in this repository with vendored NuGet dependencies that
+`scripts/validate-vendor.sh` checks against edl-ng's own `deps.json`. Unlike
+Radxa's `setup.sh`, which erases the whole NOR first, the Armbian routine only
+rewrites the partitions that have an image, so UEFI variables survive an
+update. Updating in-band requires a booted Q8B kernel with
+`CONFIG_MTD_QCOM_SCM_STORAGE`; a board that no longer boots must be flashed
 externally with a Firehose programmer.
 
 Radxa's OS build is product/SoC oriented: it combines a board kernel, a

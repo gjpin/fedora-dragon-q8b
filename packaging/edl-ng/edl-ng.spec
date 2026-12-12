@@ -7,7 +7,9 @@ Name:           edl-ng
 Version:        %{edl_ng_version}
 Release:        %{package_release}%{?dist}
 Summary:        Tool for interacting with Qualcomm devices in Emergency Download (EDL) mode
-License:        MIT
+# edl-ng and System.CommandLine are MIT, as is Vanara; LibUsbDotNet, shipped
+# as a managed library next to them, is LGPL-3.0-or-later.
+License:        MIT AND LGPL-3.0-or-later
 URL:            https://github.com/strongtz/edl-ng
 ExclusiveArch:  aarch64 x86_64
 
@@ -18,6 +20,10 @@ Source1:        nuget-packages.tgz
 BuildRequires:  dotnet-sdk-10.0
 Requires:       dotnet-runtime-10.0
 Requires:       libusb1
+# Restored from the vendored NuGet archive and installed with the program.
+Provides:       bundled(dotnet-LibUsbDotNet) = 3.0.167~alpha
+Provides:       bundled(dotnet-System.CommandLine) = 2.0.0~beta4.22272.1
+Provides:       bundled(dotnet-Vanara.PInvoke.Kernel32) = 4.2.1
 
 %description
 edl-ng is a cross-platform tool for interacting with Qualcomm devices in
@@ -80,9 +86,25 @@ dotnet publish QCEDL.CLI/QCEDL.CLI.csproj \
 %install
 install -d %{buildroot}%{_libdir}/%{name}
 cp -a publish/. %{buildroot}%{_libdir}/%{name}/
+# LibUsbDotNet's package carries prebuilt libusb for Windows and macOS only.
+# On Linux it loads the system libusb (Requires: libusb1), so none of them is
+# used and no third-party native binary is shipped.
+rm -rf %{buildroot}%{_libdir}/%{name}/runtimes
+# NuGet packages are zip files without Unix permissions.
+find %{buildroot}%{_libdir}/%{name} -type f ! -name %{name} -exec chmod 0644 {} +
+chmod 0755 %{buildroot}%{_libdir}/%{name}/%{name}
 
 install -d %{buildroot}%{_bindir}
 ln -s %{_libdir}/%{name}/%{name} %{buildroot}%{_bindir}/%{name}
+
+%check
+test "$(./publish/%{name} --version)" = "%{version}"
+# The direct-access backend the Dragon Q8B updater uses: write a block to an
+# image file standing in for the SPI NOR and read it back.
+head -c 8192 /dev/urandom > check-data.bin
+./publish/%{name} --hostdev-as-target "$PWD/check-nor.img" --img-size 1M write-sector 3 check-data.bin
+cmp -n 8192 -i 0:12288 check-data.bin check-nor.img
+test "$(stat -c %%s check-nor.img)" -eq 1048576
 
 %files
 %license LICENSE
@@ -91,5 +113,11 @@ ln -s %{_libdir}/%{name}/%{name} %{buildroot}%{_bindir}/%{name}
 %{_libdir}/%{name}/
 
 %changelog
+* Sat Dec 12 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 1.6.0-2
+- Do not ship LibUsbDotNet's prebuilt libusb for Windows and macOS.
+- Name LibUsbDotNet's LGPL-3.0-or-later in the licence tag and declare the
+  bundled .NET libraries.
+- Check the built program and its direct-access backend at build time.
+
 * Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 1.6.0-1
 - Package edl-ng from source with vendored NuGet packages for Fedora builds.

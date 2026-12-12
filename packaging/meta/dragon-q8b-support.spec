@@ -27,7 +27,6 @@ Requires:       dragon-q8b-boot
 Requires:       dragon-q8b-overlays
 Requires:       dragon-q8b-alsa-ucm
 Requires:       dragon-q8b-fastrpc
-Recommends:     dragon-q8b-edk2
 Recommends:     dragon-q8b-qnn
 Recommends:     pciutils
 Recommends:     usbutils
@@ -36,6 +35,9 @@ Recommends:     iw
 Recommends:     i2c-tools
 Recommends:     libgpiod-utils
 Recommends:     alsa-utils
+# The SPI NOR firmware updater, with edl-ng and the .NET runtime. Installing
+# it writes nothing: firmware is only written by dragon-q8b-edk2-update.
+Recommends:     dragon-q8b-edk2
 
 Source0:        50-dragon-q8b-support.preset
 

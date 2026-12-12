@@ -1,0 +1,443 @@
+#!/usr/bin/bash
+# Update the EDK II firmware in the SPI NOR of a Radxa Dragon Q8B from the
+# running system.
+#
+# The write itself is Armbian's write_uboot_platform_mtd(), installed unchanged
+# next to this script (see dragon-q8b-edk2.spec). armbian-install calls that
+# function without errexit and relies on the checks it makes itself, so this
+# script does not use "set -e" either and only calls it where its exit status
+# is inspected.
+set -uo pipefail
+
+firmware_dir=${DRAGON_Q8B_EDK2_DIR:-/usr/lib/edk2/radxa/radxa-dragon-q8b}
+spinor_lib=${DRAGON_Q8B_EDK2_SPINOR_LIB:-/usr/lib/dragon-q8b/edk2-spinor.sh}
+version_file=${DRAGON_Q8B_EDK2_VERSION_FILE:-/usr/lib/dragon-q8b/edk2-version}
+log_file=${DRAGON_Q8B_EDK2_LOG:-/var/log/dragon-q8b-edk2-update.log}
+# The three below exist for the tests in scripts/ci-checks.sh. The write
+# routine always looks in /sys/class/mtd and /dev itself.
+mtd_sysfs=${DRAGON_Q8B_MTD_SYSFS:-/sys/class/mtd}
+mtd_dev_dir=${DRAGON_Q8B_MTD_DEV_DIR:-/dev}
+compatible_file=${DRAGON_Q8B_COMPATIBLE_FILE:-/proc/device-tree/compatible}
+board_compatible=radxa,dragon-q8b
+
+usage() {
+    cat <<'EOF'
+Usage: dragon-q8b-edk2-update <action>
+
+Actions:
+  status                 Compare the packaged firmware with the SPI NOR.
+                         Read-only. Exit status 0: the NOR holds the packaged
+                         images; 2: at least one image differs; 3: images
+                         differ and the NOR holds a newer firmware than the
+                         package; 1: error.
+  update_spinor [--allow-downgrade]
+                         Back up the SPI NOR, write the packaged firmware and
+                         read every image back. Refuses to replace a newer
+                         firmware unless --allow-downgrade is given.
+  backup_spinor [FILE]   Save the SPI NOR contents to FILE
+                         (default: /var/backups/spinor-<timestamp>.bin).
+  restore_spinor FILE    Undo an update: write every partition update_spinor
+                         writes back from FILE, a backup made by backup_spinor
+                         or update_spinor, and read them back. TrustZone's
+                         own partitions and the UEFI variables stay as they
+                         are; TrustZone does not let them be written.
+  help                   Show this help.
+
+The SPI NOR belongs to TrustZone and is reached through the MTD device named
+qcom_scm_storage, which the Q8B kernel provides. update_spinor and
+restore_spinor only run on a Radxa Dragon Q8B and append their output to
+/var/log/dragon-q8b-edk2-update.log. update_spinor leaves UEFI variables and
+the board's provisioning data alone.
+
+Do not reboot or power off after a failed write: the board still runs the
+old firmware from memory, and the command can simply be run again.
+EOF
+}
+
+die() { echo "dragon-q8b-edk2-update: $*" >&2; exit 1; }
+
+# Same rule as write_uboot_platform_mtd(): the device is found by its name,
+# never by a fixed number.
+discover_mtd() {
+    local sysdev
+    for sysdev in "$mtd_sysfs"/mtd*; do
+        [[ "${sysdev}" =~ /mtd[0-9]+$ && "$(cat "${sysdev}/name" 2>/dev/null)" == "qcom_scm_storage" ]] || continue
+        printf '%s/%s\n' "$mtd_dev_dir" "${sysdev##*/}"
+        return 0
+    done
+    return 1
+}
+
+require_mtd() {
+    discover_mtd || die "SPI NOR not available: no qcom_scm_storage MTD device (is the Q8B kernel running?)"
+}
+
+# Every Qualcomm board whose TrustZone answers the SCM storage call gets a
+# qcom_scm_storage device, so its presence does not identify a Q8B. These
+# images on any other board would leave it unable to boot.
+require_q8b() {
+    if [[ ! -r "$compatible_file" ]] || \
+            ! grep -Fxq "$board_compatible" <<<"$(tr '\0' '\n' < "$compatible_file")"; then
+        die "this is not a Radxa Dragon Q8B ($compatible_file does not list $board_compatible); refusing to write its firmware"
+    fi
+}
+
+packaged_version() {
+    if [[ -r "$version_file" ]]; then
+        cat "$version_file"
+    else
+        echo unknown
+    fi
+}
+
+# <program> elements of rawprogram0.xml that carry an image, as
+# "start_sector<TAB>filename<TAB>label". The GPT (partofsingleimage="true") is
+# left out: patch0.xml rewrites it on the device. Same parsing as the read-back
+# in write_uboot_platform_mtd().
+programmed_images() {
+    local entry file start label
+    while read -r entry; do
+        file="$(sed -n 's/.* filename="\([^"]*\)".*/\1/p' <<< "${entry}")"
+        start="$(sed -n 's/.* start_sector="\([0-9]*\)".*/\1/p' <<< "${entry}")"
+        label="$(sed -n 's/.* label="\([^"]*\)".*/\1/p' <<< "${entry}")"
+        [[ -n "${file}" && -n "${start}" ]] || continue
+        printf '%s\t%s\t%s\n' "$start" "$file" "$label"
+    done < <(grep -o '<program [^>]*' "$firmware_dir/rawprogram0.xml" | grep 'partofsingleimage="false"')
+}
+
+# When an XBL image read from stdin was built, as YYYYMMDDHHMM. Qualcomm's
+# build records it in OEM_IMAGE_UUID_STRING and Radxa names its firmware
+# releases after that date. Prints nothing for an image without one.
+build_stamp() {
+    LC_ALL=C grep -a -o 'OEM_IMAGE_UUID_STRING=Q_SENTINEL_{[0-9A-Fa-f-]*}_[0-9]\{8\}_[0-9]\{4\}' \
+        | head -n 1 | sed 's/.*_\([0-9]\{8\}\)_\([0-9]\{4\}\)$/\1\2/'
+}
+
+show_stamp() {
+    if [[ "$1" =~ ^[0-9]{12}$ ]]; then
+        printf '%s-%s-%s %s:%s\n' "${1:0:4}" "${1:4:2}" "${1:6:2}" "${1:8:2}" "${1:10:2}"
+    else
+        echo unknown
+    fi
+}
+
+packaged_build() {
+    local start file label
+    while IFS=$'\t' read -r start file label; do
+        [[ "$label" == XBL ]] || continue
+        [[ ! -r "$firmware_dir/$file" ]] || build_stamp < "$firmware_dir/$file" || true
+        return 0
+    done < <(programmed_images)
+}
+
+# The same for the XBL partition of the SPI NOR "$1". A partition that is
+# erased or half written has no stamp, and then nothing is known.
+nor_build() {
+    local entry start sectors
+    entry="$(grep -o '<program [^>]*' "$firmware_dir/rawprogram0.xml" | grep ' label="XBL"' | head -n 1)"
+    start="$(sed -n 's/.* start_sector="\([0-9]*\)".*/\1/p' <<< "${entry}")"
+    sectors="$(sed -n 's/.* num_partition_sectors="\([0-9]*\)".*/\1/p' <<< "${entry}")"
+    [[ -n "$start" && -n "$sectors" ]] || return 0
+    dd if="$1" bs=4096 skip="$start" count="$sectors" status=none 2>/dev/null | build_stamp || true
+}
+
+# True when the NOR is known to hold a newer firmware than the package.
+nor_is_newer() {
+    local nor=$1 pkg=$2
+    [[ "$nor" =~ ^[0-9]{12}$ && "$pkg" =~ ^[0-9]{12}$ ]] && ((10#$nor > 10#$pkg))
+}
+
+status() {
+    local mtd start file label size nor_stamp pkg_stamp
+    local -i same=0 differing=0 placeholders=0
+    [[ -r "$firmware_dir/rawprogram0.xml" ]] || die "SPI NOR image not found in $firmware_dir"
+    mtd=$(require_mtd) || exit 1
+    [[ -r "$mtd" ]] || die "cannot read $mtd (run as root)"
+    echo "SPI NOR device    : $mtd"
+    echo "Packaged firmware : $(packaged_version)"
+    pkg_stamp="$(packaged_build)"
+    nor_stamp="$(nor_build "$mtd")"
+    echo "Packaged build    : $(show_stamp "$pkg_stamp")"
+    echo "SPI NOR build     : $(show_stamp "$nor_stamp")"
+    while IFS=$'\t' read -r start file label; do
+        size="$(stat -c %s "$firmware_dir/$file" 2>/dev/null)" || die "packaged image is missing: $file"
+        # The update clears these partitions (DDR training data and the like)
+        # and the firmware fills them in again while it boots, so their
+        # contents say nothing about which firmware is installed.
+        if cmp -s -n "$size" "$firmware_dir/$file" /dev/zero; then
+            placeholders+=1
+            continue
+        fi
+        if cmp -s -n "$size" "$firmware_dir/$file" \
+                <(dd if="$mtd" bs=4096 skip="$start" count="$(((size + 4095) / 4096))" status=none); then
+            same+=1
+        else
+            echo "differs           : $label ($file)"
+            differing+=1
+        fi
+    done < <(programmed_images)
+    if ((same + differing == 0)); then
+        die "no image of $firmware_dir/rawprogram0.xml could be compared"
+    fi
+    echo "Images compared   : $((same + differing)) ($placeholders cleared-on-update partitions not compared)"
+    if ((differing > 0)) && nor_is_newer "$nor_stamp" "$pkg_stamp"; then
+        echo "Result            : $differing image(s) differ and the SPI NOR holds a NEWER firmware than this package; update_spinor would downgrade it and refuses to without --allow-downgrade"
+        return 3
+    fi
+    if ((differing > 0)); then
+        echo "Result            : $differing image(s) differ; update_spinor would write the packaged firmware"
+        return 2
+    fi
+    echo "Result            : the SPI NOR holds the packaged firmware"
+}
+
+backup_spinor() {
+    local mtd output=${1:-}
+    mtd=$(require_mtd) || exit 1
+    [[ -r "$mtd" ]] || die "cannot read $mtd (run as root)"
+    [[ -n "$output" ]] || output="/var/backups/spinor-$(date +%Y%m%d-%H%M%S).bin"
+    [[ ! -e "$output" ]] || die "$output already exists"
+    # The dump holds everything in the NOR, which only root can read.
+    umask 077
+    mkdir -p "$(dirname "$output")" || exit 1
+    if ! dd if="$mtd" of="$output" bs=64k status=none; then
+        rm -f "$output"
+        die "backup of $mtd failed"
+    fi
+    echo "Saved current SPI NOR contents to $output"
+}
+
+# Run "$@" so that losing the terminal cannot stop it half way.
+#
+# Writing takes about a minute and an image that is erased but not yet
+# rewritten leaves the board unable to boot. A dropped SSH session sends
+# SIGHUP and would end edl-ng right there, so HUP, INT, QUIT and TERM are
+# ignored here; edl-ng and tee inherit that. Output goes through tee, which
+# keeps writing the log when the terminal is gone (edl-ng would otherwise fail
+# on its own progress output) and does not exit before the command has.
+run_protected() {
+    local rc
+    trap '' HUP INT QUIT TERM
+    # A log that cannot be written is not a reason to stop: tee says so and
+    # carries on with the terminal.
+    { printf '\n=== %s: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log_file"; } 2>/dev/null
+    "$@" 2>&1 | tee --output-error=warn -a "$log_file"
+    rc=${PIPESTATUS[0]}
+    trap - HUP INT QUIT TERM
+    return "$rc"
+}
+
+update_spinor() {
+    local mtd rc nor_stamp pkg_stamp
+    local -i allow_downgrade=0
+    case "${1:-}" in
+        --allow-downgrade) allow_downgrade=1 ;;
+        "") ;;
+        *) die "unknown option for update_spinor: $1" ;;
+    esac
+    require_q8b
+    [[ "$(id -u)" -eq 0 ]] || die "update_spinor needs root"
+    mtd=$(require_mtd) || exit 1
+    [[ "$(type -t write_uboot_platform_mtd)" == function ]] || die "missing the SPI NOR write routine: $spinor_lib"
+    # Radxa publishes firmware on its download page before it reaches the
+    # package this one is built from, so a board can be ahead of it. A NOR
+    # whose XBL cannot be read (after a failed write, say) is never refused.
+    pkg_stamp="$(packaged_build)"
+    nor_stamp="$(nor_build "$mtd")"
+    if nor_is_newer "$nor_stamp" "$pkg_stamp"; then
+        if ((allow_downgrade)); then
+            echo "Replacing the newer firmware in the SPI NOR (built $(show_stamp "$nor_stamp")) with the packaged one (built $(show_stamp "$pkg_stamp")), as requested."
+        else
+            die "the SPI NOR holds a newer firmware (built $(show_stamp "$nor_stamp")) than this package (built $(show_stamp "$pkg_stamp")); leaving it alone. \"update_spinor --allow-downgrade\" writes the older one anyway"
+        fi
+    fi
+    echo "Writing EDK2 firmware $(packaged_version) to the SPI NOR ($mtd)."
+    echo "Do not reboot or power off until this command reports the result."
+    # The backup and the scratch copy are for root only.
+    umask 077
+    run_protected write_uboot_platform_mtd "$firmware_dir" "" /dev/stdout ""
+    rc=$?
+    # The result is already decided; a reader that went away (for example
+    # "| head") must not turn it into a death by SIGPIPE.
+    trap '' PIPE
+    if [[ "$rc" -eq 0 ]]; then
+        echo "The new firmware is used from the next boot. Log: $log_file"
+        return 0
+    fi
+    cat >&2 <<EOF
+
+The update did not complete. DO NOT REBOOT OR POWER OFF: the board is still
+running the old firmware from memory and stays usable until then.
+  1. Run "dragon-q8b-edk2-update update_spinor" again; it starts over.
+  2. "dragon-q8b-edk2-update status" lists the images that differ.
+  3. If it keeps failing and a backup was saved above, that file is the full
+     previous contents of the NOR. While the board is still up it can be
+     written back with
+         dragon-q8b-edk2-update restore_spinor <backup file>
+     Otherwise the board is recovered over EDL from another computer; see
+     https://github.com/gjpin/fedora-dragon-q8b#spi-nor--edk2-firmware-updates
+Log: $log_file
+EOF
+    return "$rc"
+}
+
+# Everything update_spinor writes, as "start sectors label" in 4096-byte
+# sectors: each partition that has an image, in full, and both copies of the
+# partition table. "$1" is the size of the NOR in sectors; the second table
+# is placed relative to it.
+written_ranges() {
+    local total=$1 entry file start sectors label
+    while read -r entry; do
+        file="$(sed -n 's/.* filename="\([^"]*\)".*/\1/p' <<< "${entry}")"
+        [[ -n "${file}" ]] || continue
+        start="$(sed -n 's/.* start_sector="\([^"]*\)".*/\1/p' <<< "${entry}")"
+        sectors="$(sed -n 's/.* num_partition_sectors="\([0-9]*\)".*/\1/p' <<< "${entry}")"
+        label="$(sed -n 's/.* label="\([^"]*\)".*/\1/p' <<< "${entry}")"
+        if [[ "${start}" =~ ^NUM_DISK_SECTORS-([0-9]+)\.$ ]]; then
+            start=$((total - BASH_REMATCH[1]))
+        fi
+        [[ "${start}" =~ ^[0-9]+$ && "${sectors}" =~ ^[1-9][0-9]*$ && "${label}" =~ ^[A-Za-z0-9_]+$ ]] || return 1
+        ((start + sectors <= total)) || return 1
+        printf '%s %s %s\n' "${start}" "${sectors}" "${label}"
+    done < <(grep -o '<program [^>]*' "$firmware_dir/rawprogram0.xml")
+}
+
+# True when the partition table inside the dump "$1" describes the layout of
+# the packaged rawprogram0.xml. Cutting a dump with another layout along these
+# partitions would put the pieces in the wrong places.
+same_layout() {
+    local entry start sectors label want="" have
+    while read -r entry; do
+        start="$(sed -n 's/.* start_sector="\([0-9]*\)".*/\1/p' <<< "${entry}")"
+        sectors="$(sed -n 's/.* num_partition_sectors="\([0-9]*\)".*/\1/p' <<< "${entry}")"
+        label="$(sed -n 's/.* label="\([^"]*\)".*/\1/p' <<< "${entry}")"
+        want+="${start} ${sectors} ${label}"$'\n'
+    done < <(grep -o '<program [^>]*' "$firmware_dir/rawprogram0.xml" | grep 'partofsingleimage="false"')
+    # partx reads the table with the NOR's sector size but counts in 512-byte
+    # sectors.
+    have=""
+    while read -r start sectors label; do
+        ((start % 8 == 0 && sectors % 8 == 0)) || return 1
+        have+="$((start / 8)) $((sectors / 8)) ${label}"$'\n'
+    done < <(partx --sector-size 4096 --noheadings --raw --output START,SECTORS,NAME "$1" 2>/dev/null)
+    [[ -n "${want}" && "$(sort -n <<< "${want}")" == "$(sort -n <<< "${have}")" ]]
+}
+
+# Put every range update_spinor writes back from the dump "$2" on the NOR
+# "$1" ("$3" sectors), the way the update writes them: cut the dump into one
+# image per range and let edl-ng program those, then read each one back.
+# TrustZone refuses an erase that touches a partition it keeps for itself, so
+# the dump cannot be written in one piece.
+restore_ranges() {
+    local mtd=$1 input=$2 total=$3 work ranges start sectors label
+    local -i count=0
+    ranges="$(written_ranges "$total")" && [[ -n "$ranges" ]] || {
+        echo "cannot tell from $firmware_dir/rawprogram0.xml what to restore"
+        return 1
+    }
+    work="$(mktemp -d)" || return 1
+    while read -r start sectors label; do
+        if ! dd if="$input" of="$work/$label.bin" bs=4096 skip="$start" count="$sectors" status=none ||
+                [[ "$(stat -c %s "$work/$label.bin")" -ne $((sectors * 4096)) ]]; then
+            echo "cannot read $label from $input"
+            rm -rf "$work"
+            return 1
+        fi
+        count+=1
+    done <<< "$ranges"
+    # The same rawprogram0.xml, with each image replaced by its piece of the
+    # dump. patch0.xml is left out: the partition tables come from the dump.
+    sed 's/ filename="[^"][^"]*"\(.*\) label="\([^"]*\)"/ filename="\2.bin"\1 label="\2"/' \
+        "$firmware_dir/rawprogram0.xml" > "$work/rawprogram0.xml"
+    if [[ "$(grep -c ' filename="[^"][^"]*"' "$work/rawprogram0.xml")" -ne "$count" ]] ||
+            grep -qv '^ filename="[A-Za-z0-9_]*\.bin"$' <<< "$(grep -o ' filename="[^"][^"]*"' "$work/rawprogram0.xml")"; then
+        echo "cannot prepare the restore from $firmware_dir/rawprogram0.xml"
+        rm -rf "$work"
+        return 1
+    fi
+    echo "Writing $count partitions from $input to $mtd"
+    if ! (cd "$work" && edl-ng --hostdev-as-target "$mtd" rawprogram rawprogram0.xml); then
+        echo "edl-ng could not write $input to $mtd"
+        rm -rf "$work"
+        return 1
+    fi
+    echo "Reading $mtd back"
+    while read -r start sectors label; do
+        if ! cmp -s "$work/$label.bin" <(dd if="$mtd" bs=4096 skip="$start" count="$sectors" status=none); then
+            echo "$label on $mtd does not match $input after writing"
+            rm -rf "$work"
+            return 1
+        fi
+    done <<< "$ranges"
+    rm -rf "$work"
+    echo "SPI NOR restored from $input, $count partitions verified"
+}
+
+restore_spinor() {
+    local mtd rc size mtd_size input=${1:-}
+    [[ -n "$input" ]] || die "restore_spinor needs the backup file to write"
+    require_q8b
+    [[ "$(id -u)" -eq 0 ]] || die "restore_spinor needs root"
+    mtd=$(require_mtd) || exit 1
+    [[ -f "$input" && -r "$input" ]] || die "cannot read $input"
+    [[ -r "$firmware_dir/rawprogram0.xml" ]] || die "SPI NOR image not found in $firmware_dir"
+    command -v edl-ng >/dev/null || die "edl-ng is missing"
+    # Only a dump of this very device is used: same size, and a partition
+    # table that matches the layout of the packaged firmware.
+    size="$(stat -c %s "$input")" || exit 1
+    mtd_size="$(cat "$mtd_sysfs/${mtd##*/}/size" 2>/dev/null)" || die "cannot tell the size of $mtd"
+    [[ "$size" == "$mtd_size" ]] || die "$input has $size bytes and the SPI NOR $mtd_size: not a full backup of it"
+    [[ "$(dd if="$input" bs=1 skip=4096 count=8 status=none | tr -d '\0')" == "EFI PART" ]] || \
+        die "$input does not look like a SPI NOR backup (no partition table)"
+    same_layout "$input" || \
+        die "the partitions in $input are not laid out like the packaged firmware; it cannot be restored from the running system"
+    echo "Restoring the firmware partitions of the SPI NOR ($mtd) from $input."
+    echo "Do not reboot or power off until this command reports the result."
+    run_protected restore_ranges "$mtd" "$input" "$((mtd_size / 4096))"
+    rc=$?
+    trap '' PIPE
+    if [[ "$rc" -eq 0 ]]; then
+        echo "The restored firmware is used from the next boot. Log: $log_file"
+        return 0
+    fi
+    cat >&2 <<EOF
+
+The restore did not complete. DO NOT REBOOT OR POWER OFF: the board is still
+running the firmware it booted with and stays usable until then. The NOR may
+now hold a mix of two firmware versions, or an erased partition.
+  1. Run "dragon-q8b-edk2-update restore_spinor $input" again; it starts over.
+  2. If it keeps failing, "dragon-q8b-edk2-update update_spinor" (with
+     --allow-downgrade if it asks for it) writes the complete packaged
+     firmware and checks it, which leaves a consistent set of images.
+Log: $log_file
+EOF
+    return "$rc"
+}
+
+action=${1:-help}
+[[ $# -eq 0 ]] || shift
+case "$action" in
+    status)
+        status
+        ;;
+    update_spinor)
+        [[ -r "$spinor_lib" ]] || die "missing the SPI NOR write routine: $spinor_lib"
+        # shellcheck disable=SC1090
+        source "$spinor_lib"
+        update_spinor "${1:-}"
+        ;;
+    backup_spinor)
+        backup_spinor "${1:-}"
+        ;;
+    restore_spinor)
+        restore_spinor "${1:-}"
+        ;;
+    help|-h|--help)
+        usage
+        ;;
+    *)
+        echo "Unsupported action: '$action'" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

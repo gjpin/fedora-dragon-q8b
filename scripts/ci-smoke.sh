@@ -66,7 +66,7 @@ skip_lfs=${1:?missing LFS mode}
 dnf -y --disablerepo='*openh264*' install \
     bash coreutils git git-lfs findutils grep sed awk diffutils \
     rpm-build rpmdevtools kernel-rpm-macros systemd-rpm-macros python3-devel \
-    make gcc dtc binutils tar gzip xz ShellCheck patch kernel-devel
+    make gcc dtc binutils tar gzip xz ShellCheck patch kernel-devel dotnet-sdk-10.0 util-linux
 
 mkdir -p "$GITHUB_WORKSPACE"
 cp -a /src/. "$GITHUB_WORKSPACE/"

@@ -26,7 +26,7 @@ esac
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
-for command in shellcheck rpmbuild rpmspec rpm git dtc fdtget; do
+for command in shellcheck rpmbuild rpmspec rpm git dtc fdtget dotnet setsid sfdisk partx; do
     command -v "$command" >/dev/null || {
         echo "missing required command: $command" >&2
         exit 1
@@ -53,6 +53,7 @@ shell_sources=(
     packaging/boot/96-dragon-q8b.install
     packaging/alsa/dragon-q8b-ucm-link
     packaging/overlays/dragon-q8b-overlay
+    packaging/edk2/dragon-q8b-edk2-update
     packaging/qnn/dragon-q8b-qnn-sync
     packaging/qnn/dragon-q8b-qnn.sh
 )
@@ -110,6 +111,29 @@ test "$(detect --packages non-kernel)" = "dragon-q8b-firmware dragon-q8b-boot dr
 test "$(detect --files scripts/qairt-catalog.sh)" = "dragon-q8b-qnn"
 test "$(detect --files packaging/alsa/dragon-q8b-ucm-link)" = "dragon-q8b-alsa-ucm"
 test "$(detect --files packaging/fastrpc/dragon-q8b.yaml)" = "dragon-q8b-fastrpc"
+test "$(detect --files packaging/edk2/dragon-q8b-edk2-update)" = "dragon-q8b-edk2"
+test "$(detect --files vendor/radxa/edk2/edk2-qualcomm-0.tar.gz)" = "dragon-q8b-edk2"
+# The SPI NOR write routine comes from Armbian but is not a kernel input.
+test "$(detect --files vendor/armbian/extensions/radxa-edk2-spinor.sh)" = "dragon-q8b-edk2"
+test "$(detect --files vendor/edl-ng/nuget-packages.tgz packaging/edl-ng/edl-ng.spec)" = "edl-ng"
+# Lock keys map to their own packages: new firmware images or a new edl-ng
+# must not rebuild (and publish) the kernel.
+lock_repo="$work/lock-repo"
+mkdir -p "$lock_repo/packaging"
+git -C "$lock_repo" init -q
+lock_commit() {
+    printf '%s\n' "$@" > "$lock_repo/packaging/inputs.lock"
+    git -C "$lock_repo" add packaging/inputs.lock
+    git -C "$lock_repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm lock
+}
+detect_lock() { (cd "$lock_repo" && bash "$repo_root/scripts/detect-affected-packages.sh" --base HEAD~1 --head HEAD); }
+lock_commit 'edk2_qualcomm_ref: "a"' 'armbian_edk2_extension_sha256: "a"' 'edl_ng_archive_sha256: "a"' 'armbian_ref: "a"'
+lock_commit 'edk2_qualcomm_ref: "b"' 'armbian_edk2_extension_sha256: "b"' 'edl_ng_archive_sha256: "a"' 'armbian_ref: "a"'
+test "$(detect_lock)" = "dragon-q8b-edk2"
+lock_commit 'edk2_qualcomm_ref: "b"' 'armbian_edk2_extension_sha256: "b"' 'edl_ng_archive_sha256: "b"' 'armbian_ref: "a"'
+test "$(detect_lock)" = "edl-ng"
+lock_commit 'edk2_qualcomm_ref: "b"' 'armbian_edk2_extension_sha256: "b"' 'edl_ng_archive_sha256: "b"' 'armbian_ref: "b"'
+test "$(detect_lock)" = "kernel dragon-q8b-kernel"
 # A misspelt package name is an error, not an empty selection.
 fails detect --packages kernal || fail "detect-affected-packages.sh accepted an unknown package"
 fails detect --packages "boot,nonsense" || fail "detect-affected-packages.sh accepted an unknown package"
@@ -354,6 +378,268 @@ printf 'title Smoke\nlinux /boot/vmlinuz-%s\noptions root=UUID=smoke\n\n' "$bls_
 q8b_refresh_boot
 test "$(sed -n 3p "$bls_entry")" = "devicetree /boot/dtb-$bls_kver/qcom/$bls_dtb"
 
+step "SPI NOR firmware updater"
+# dragon-q8b-edk2-update against a file standing in for the SPI NOR. The write
+# routine is replaced by a stub in every test, so nothing here can write
+# firmware, wherever this script is run.
+edk2_tmp="$work/edk2"
+mkdir -p "$edk2_tmp/fw" "$edk2_tmp/sys/mtd0" "$edk2_tmp/sys/mtd0ro" "$edk2_tmp/sys/mtd1" "$edk2_tmp/dev" "$edk2_tmp/bin"
+echo qcom_scm_storage > "$edk2_tmp/sys/mtd0/name"
+echo qcom_scm_storage > "$edk2_tmp/sys/mtd0ro/name"
+echo something_else > "$edk2_tmp/sys/mtd1/name"
+# An XBL image says when it was built; the downgrade check goes by that.
+edk2_xbl() {
+    head -c 3000 /dev/urandom
+    printf 'OEM_IMAGE_UUID_STRING=Q_SENTINEL_{94A74505-BEE0-496D-A02F-9239F963B399}_%s' "$1"
+    head -c 1000 /dev/urandom
+}
+edk2_xbl 20260923_0058 > "$edk2_tmp/fw/boot.elf"
+edk2_xbl 20261015_0935 > "$edk2_tmp/xbl-newer"
+edk2_xbl 20260916_1200 > "$edk2_tmp/xbl-older"
+head -c 4096 /dev/urandom > "$edk2_tmp/fw/tz.mbn"
+head -c 8192 /dev/zero > "$edk2_tmp/fw/zeros.bin"
+head -c 4096 /dev/urandom > "$edk2_tmp/fw/gpt_main0.bin"
+head -c 4096 /dev/urandom > "$edk2_tmp/fw/gpt_backup0.bin"
+cat > "$edk2_tmp/fw/rawprogram0.xml" <<'XML'
+<?xml version="1.0" ?>
+<data>
+  <program start_sector="6" num_partition_sectors="4" partofsingleimage="false" filename="" label="VarStore"/>
+  <program start_sector="10" num_partition_sectors="2" partofsingleimage="false" filename="boot.elf" label="XBL"/>
+  <program start_sector="12" num_partition_sectors="1" partofsingleimage="false" filename="tz.mbn" label="TZ"/>
+  <program start_sector="13" num_partition_sectors="2" partofsingleimage="false" filename="zeros.bin" label="ddr"/>
+  <program start_sector="0" num_partition_sectors="6" partofsingleimage="true" filename="gpt_main0.bin" label="PrimaryGPT"/>
+  <program start_sector="NUM_DISK_SECTORS-5." num_partition_sectors="5" partofsingleimage="true" filename="gpt_backup0.bin" label="BackupGPT"/>
+</data>
+XML
+: > "$edk2_tmp/fw/patch0.xml"
+edk2_nor="$edk2_tmp/dev/mtd0"
+head -c $((64 * 4096)) /dev/urandom > "$edk2_nor"
+echo $((64 * 4096)) > "$edk2_tmp/sys/mtd0/size"
+# A partition table with the NOR's 4096-byte sectors: "start size name" each.
+edk2_gpt() {
+    local file=$1 start size name
+    shift
+    {
+        printf 'label: gpt\nfirst-lba: 6\nlast-lba: 58\n'
+        for name in "$@"; do
+            read -r start size name <<<"$name"
+            printf 'start=%s, size=%s, name=%s\n' "$start" "$size" "$name"
+        done
+    } | sfdisk --quiet --sector-size 4096 "$file" >/dev/null
+}
+edk2_gpt "$edk2_nor" "6 4 VarStore" "10 2 XBL" "12 1 TZ" "13 2 ddr"
+# Sectors "$2" to "$2 + $3 - 1" of "$1".
+edk2_range() { dd if="$1" bs=4096 skip="$2" count="$3" status=none; }
+dd if="$edk2_tmp/fw/boot.elf" of="$edk2_nor" bs=4096 seek=10 conv=notrunc status=none
+dd if="$edk2_tmp/fw/tz.mbn" of="$edk2_nor" bs=4096 seek=12 conv=notrunc status=none
+printf 'radxa,dragon-q8b\0qcom,sc8280xp\0' > "$edk2_tmp/compatible"
+printf 'lenovo,thinkpad-x13s\0qcom,sc8280xp\0' > "$edk2_tmp/compatible-other"
+# shellcheck disable=SC2016
+printf '%s\n' 'function write_uboot_platform_mtd() {' \
+    '    echo "stub: dir=$1 log=$3" >> "$3"' \
+    '    : > "$STUB_STARTED"' \
+    '    sleep "${STUB_SLEEP:-0}"' \
+    '    echo "stub: finished" >> "$3"' \
+    '    return "${STUB_RC:-0}"' \
+    '}' > "$edk2_tmp/stub.sh"
+# restore_spinor writes with edl-ng; this one programs the images of a
+# rawprogram0.xml the plain way.
+cat > "$edk2_tmp/bin/edl-ng" <<'STUB'
+#!/usr/bin/bash
+[[ "$1" == --hostdev-as-target && "$3" == rawprogram && "$4" == rawprogram0.xml && $# -eq 4 ]] || exit 64
+: > "$STUB_STARTED"
+sleep "${STUB_SLEEP:-0}"
+[[ "${STUB_RC:-0}" -eq 0 ]] || exit "$STUB_RC"
+total=$(($(stat -c %s "$2") / 4096))
+while read -r entry; do
+    file=$(sed -n 's/.* filename="\([^"]*\)".*/\1/p' <<<"$entry")
+    start=$(sed -n 's/.* start_sector="\([^"]*\)".*/\1/p' <<<"$entry")
+    [[ -n "$file" ]] || continue
+    [[ "$start" != NUM_DISK_SECTORS-5. ]] || start=$((total - 5))
+    dd if="$file" of="$2" bs=4096 seek="$start" conv=notrunc status=none || exit 1
+done < <(grep -o '<program [^>]*' rawprogram0.xml)
+[[ -z "${STUB_CORRUPT:-}" ]] || head -c 16 /dev/zero | dd of="$2" bs=1 seek=$((10 * 4096 + 9)) conv=notrunc status=none
+STUB
+chmod 755 "$edk2_tmp/bin/edl-ng"
+edk2_env=(
+    PATH="$edk2_tmp/bin:$(printenv PATH)"
+    DRAGON_Q8B_EDK2_DIR="$edk2_tmp/fw"
+    DRAGON_Q8B_EDK2_SPINOR_LIB="$edk2_tmp/stub.sh"
+    DRAGON_Q8B_EDK2_VERSION_FILE="$edk2_tmp/version"
+    DRAGON_Q8B_EDK2_LOG="$edk2_tmp/update.log"
+    DRAGON_Q8B_MTD_SYSFS="$edk2_tmp/sys"
+    DRAGON_Q8B_MTD_DEV_DIR="$edk2_tmp/dev"
+    STUB_STARTED="$edk2_tmp/stub-started"
+)
+q8b_edk2() {
+    env "${edk2_env[@]}" \
+        DRAGON_Q8B_COMPATIBLE_FILE="${DRAGON_Q8B_COMPATIBLE_FILE:-$edk2_tmp/compatible}" \
+        bash packaging/edk2/dragon-q8b-edk2-update "$@"
+}
+q8b_edk2 help >/dev/null
+fails q8b_edk2 nonsense || fail "dragon-q8b-edk2-update accepted an unknown action"
+# status: the placeholder that the update clears is not compared, the GPT is
+# not either, and a changed image is reported with exit status 2.
+edk2_out=$(q8b_edk2 status)
+grep -Fq "SPI NOR device    : $edk2_nor" <<<"$edk2_out"
+grep -Fq 'Images compared   : 2 (1 cleared-on-update partitions not compared)' <<<"$edk2_out"
+grep -Fq 'the SPI NOR holds the packaged firmware' <<<"$edk2_out"
+grep -Fq 'Packaged build    : 2026-09-23 00:58' <<<"$edk2_out"
+grep -Fq 'SPI NOR build     : 2026-09-23 00:58' <<<"$edk2_out"
+printf 'X' | dd of="$edk2_nor" bs=1 seek=$((12 * 4096 + 7)) conv=notrunc status=none
+edk2_rc=0
+edk2_out=$(q8b_edk2 status) || edk2_rc=$?
+test "$edk2_rc" -eq 2
+grep -Fq 'differs           : TZ (tz.mbn)' <<<"$edk2_out"
+fails grep -Fq 'XBL' <<<"$edk2_out" || fail "status reported an unchanged image"
+# A NOR that holds a newer firmware than the package is reported as such
+# (exit status 3); an older one is an ordinary difference.
+cp "$edk2_nor" "$edk2_tmp/nor-before-stamps"
+dd if="$edk2_tmp/xbl-newer" of="$edk2_nor" bs=4096 seek=10 conv=notrunc status=none
+edk2_rc=0
+edk2_out=$(q8b_edk2 status) || edk2_rc=$?
+test "$edk2_rc" -eq 3
+grep -Fq 'SPI NOR build     : 2026-10-15 09:35' <<<"$edk2_out"
+grep -Fq 'holds a NEWER firmware than this package' <<<"$edk2_out"
+dd if="$edk2_tmp/xbl-older" of="$edk2_nor" bs=4096 seek=10 conv=notrunc status=none
+edk2_rc=0
+edk2_out=$(q8b_edk2 status) || edk2_rc=$?
+test "$edk2_rc" -eq 2
+grep -Fq 'differs           : XBL (boot.elf)' <<<"$edk2_out"
+# An erased XBL partition says nothing, which is not an error.
+dd if=/dev/zero of="$edk2_nor" bs=4096 seek=10 count=2 conv=notrunc status=none
+edk2_rc=0
+edk2_out=$(q8b_edk2 status) || edk2_rc=$?
+test "$edk2_rc" -eq 2
+grep -Fq 'SPI NOR build     : unknown' <<<"$edk2_out"
+cp "$edk2_tmp/nor-before-stamps" "$edk2_nor"
+# The device is found by name only; a read-only alias (mtd0ro) is not it.
+echo something_else > "$edk2_tmp/sys/mtd0/name"
+grep -Fq 'no qcom_scm_storage MTD device' <<<"$(q8b_edk2 status 2>&1 || true)"
+echo qcom_scm_storage > "$edk2_tmp/sys/mtd0/name"
+# backup_spinor: a full copy that only its owner can read, never overwritten.
+q8b_edk2 backup_spinor "$edk2_tmp/backup/nor.bin" >/dev/null
+cmp -s "$edk2_nor" "$edk2_tmp/backup/nor.bin"
+test "$(stat -c %a "$edk2_tmp/backup/nor.bin")" = 600
+fails q8b_edk2 backup_spinor "$edk2_tmp/backup/nor.bin" || fail "backup_spinor overwrote an existing file"
+# update_spinor never reaches the write routine on another board.
+rm -f "$edk2_tmp/stub-started"
+edk2_out=$(DRAGON_Q8B_COMPATIBLE_FILE="$edk2_tmp/compatible-other" q8b_edk2 update_spinor 2>&1 || true)
+grep -Fq 'this is not a Radxa Dragon Q8B' <<<"$edk2_out"
+edk2_out=$(DRAGON_Q8B_COMPATIBLE_FILE="$edk2_tmp/absent" q8b_edk2 update_spinor 2>&1 || true)
+grep -Fq 'this is not a Radxa Dragon Q8B' <<<"$edk2_out"
+edk2_out=$(DRAGON_Q8B_COMPATIBLE_FILE="$edk2_tmp/compatible-other" q8b_edk2 restore_spinor "$edk2_tmp/backup/nor.bin" 2>&1 || true)
+grep -Fq 'this is not a Radxa Dragon Q8B' <<<"$edk2_out"
+fails q8b_edk2 restore_spinor || fail "restore_spinor ran without a backup file"
+test ! -e "$edk2_tmp/stub-started"
+if [[ "$(id -u)" -eq 0 ]]; then
+    # On a Q8B it runs the routine with the packaged directory, shows its
+    # output, keeps a log, and passes its result on.
+    edk2_out=$(q8b_edk2 update_spinor)
+    grep -Fq "stub: dir=$edk2_tmp/fw log=/dev/stdout" <<<"$edk2_out"
+    grep -Fq 'The new firmware is used from the next boot.' <<<"$edk2_out"
+    grep -Fq 'stub: finished' "$edk2_tmp/update.log"
+    edk2_rc=0
+    edk2_out=$(STUB_RC=1 q8b_edk2 update_spinor 2>&1) || edk2_rc=$?
+    test "$edk2_rc" -eq 1
+    grep -Fq 'DO NOT REBOOT OR POWER OFF' <<<"$edk2_out"
+    fails q8b_edk2 update_spinor --force || fail "update_spinor accepted an unknown option"
+    # A newer firmware in the NOR is not replaced unless that is asked for.
+    # An older one, or a NOR whose XBL says nothing, is written as usual.
+    cp "$edk2_nor" "$edk2_tmp/nor-before-downgrade"
+    dd if="$edk2_tmp/xbl-newer" of="$edk2_nor" bs=4096 seek=10 conv=notrunc status=none
+    rm -f "$edk2_tmp/stub-started"
+    edk2_rc=0
+    edk2_out=$(q8b_edk2 update_spinor 2>&1) || edk2_rc=$?
+    test "$edk2_rc" -eq 1
+    grep -Fq 'holds a newer firmware (built 2026-10-15 09:35) than this package (built 2026-09-23 00:58)' <<<"$edk2_out"
+    test ! -e "$edk2_tmp/stub-started"
+    edk2_out=$(q8b_edk2 update_spinor --allow-downgrade)
+    grep -Fq 'Replacing the newer firmware' <<<"$edk2_out"
+    test -e "$edk2_tmp/stub-started"
+    dd if="$edk2_tmp/xbl-older" of="$edk2_nor" bs=4096 seek=10 conv=notrunc status=none
+    q8b_edk2 update_spinor >/dev/null
+    dd if=/dev/zero of="$edk2_nor" bs=4096 seek=10 count=2 conv=notrunc status=none
+    q8b_edk2 update_spinor >/dev/null
+    cp "$edk2_tmp/nor-before-downgrade" "$edk2_nor"
+    # restore_spinor takes a full backup of this device with the packaged
+    # partition layout; anything else is refused before edl-ng runs.
+    rm -f "$edk2_tmp/stub-started"
+    head -c 4096 "$edk2_tmp/backup/nor.bin" > "$edk2_tmp/short.bin"
+    grep -Fq 'not a full backup' <<<"$(q8b_edk2 restore_spinor "$edk2_tmp/short.bin" 2>&1 || true)"
+    head -c $((64 * 4096)) /dev/urandom > "$edk2_tmp/not-a-nor.bin"
+    grep -Fq 'does not look like a SPI NOR backup' <<<"$(q8b_edk2 restore_spinor "$edk2_tmp/not-a-nor.bin" 2>&1 || true)"
+    cp "$edk2_tmp/backup/nor.bin" "$edk2_tmp/other-layout.bin"
+    edk2_gpt "$edk2_tmp/other-layout.bin" "6 4 VarStore" "10 3 XBL" "13 2 ddr"
+    grep -Fq 'not laid out like the packaged firmware' <<<"$(q8b_edk2 restore_spinor "$edk2_tmp/other-layout.bin" 2>&1 || true)"
+    grep -Fq 'cannot read' <<<"$(q8b_edk2 restore_spinor "$edk2_tmp/absent.bin" 2>&1 || true)"
+    test ! -e "$edk2_tmp/stub-started"
+    # It puts back what update_spinor writes (the partitions with an image
+    # and both partition tables) and nothing else: TrustZone refuses writes to
+    # the partitions it keeps, here VarStore.
+    edk2_restored() {
+        cmp -s <(edk2_range "$edk2_nor" 0 6) <(edk2_range "$edk2_tmp/backup/nor.bin" 0 6) &&
+            cmp -s <(edk2_range "$edk2_nor" 10 5) <(edk2_range "$edk2_tmp/backup/nor.bin" 10 5) &&
+            cmp -s <(edk2_range "$edk2_nor" 59 5) <(edk2_range "$edk2_tmp/backup/nor.bin" 59 5)
+    }
+    head -c $((64 * 4096)) /dev/urandom > "$edk2_nor"
+    fails edk2_restored || fail "the test did not change the stand-in NOR"
+    cp "$edk2_nor" "$edk2_tmp/nor-before-restore"
+    edk2_out=$(q8b_edk2 restore_spinor "$edk2_tmp/backup/nor.bin")
+    grep -Fq '5 partitions verified' <<<"$edk2_out"
+    grep -Fq 'The restored firmware is used from the next boot.' <<<"$edk2_out"
+    edk2_restored
+    cmp -s <(edk2_range "$edk2_nor" 6 4) <(edk2_range "$edk2_tmp/nor-before-restore" 6 4) ||
+        fail "restore_spinor wrote a partition that update_spinor leaves alone"
+    cmp -s <(edk2_range "$edk2_nor" 15 44) <(edk2_range "$edk2_tmp/nor-before-restore" 15 44) ||
+        fail "restore_spinor wrote outside the partitions of the firmware"
+    # A failed write and a NOR that reads back differently are both failures.
+    edk2_rc=0
+    edk2_out=$(STUB_RC=1 q8b_edk2 restore_spinor "$edk2_tmp/backup/nor.bin" 2>&1) || edk2_rc=$?
+    test "$edk2_rc" -eq 1
+    grep -Fq 'DO NOT REBOOT OR POWER OFF' <<<"$edk2_out"
+    edk2_rc=0
+    edk2_out=$(STUB_CORRUPT=1 q8b_edk2 restore_spinor "$edk2_tmp/backup/nor.bin" 2>&1) || edk2_rc=$?
+    test "$edk2_rc" -eq 1
+    grep -Fq 'XBL on' <<<"$edk2_out"
+    grep -Fq 'does not match' <<<"$edk2_out"
+    cp "$edk2_tmp/backup/nor.bin" "$edk2_nor"
+    # A lost terminal (SIGHUP), Ctrl-C or SIGTERM must not stop a write that
+    # is under way. The command gets its own process group so the signals
+    # reach it, the routine and tee, as they would from a terminal.
+    rm -f "$edk2_tmp/stub-started" "$edk2_tmp/update.log"
+    setsid env "${edk2_env[@]}" DRAGON_Q8B_COMPATIBLE_FILE="$edk2_tmp/compatible" STUB_SLEEP=2 \
+        bash packaging/edk2/dragon-q8b-edk2-update update_spinor > "$edk2_tmp/signal.out" 2>&1 &
+    edk2_pid=$!
+    for _ in $(seq 100); do
+        [[ -e "$edk2_tmp/stub-started" ]] && break
+        sleep 0.1
+    done
+    test -e "$edk2_tmp/stub-started"
+    kill -HUP -- "-$edk2_pid"
+    kill -INT -- "-$edk2_pid"
+    kill -TERM -- "-$edk2_pid"
+    wait "$edk2_pid" || fail "update_spinor was stopped by a signal while writing"
+    grep -Fq 'stub: finished' "$edk2_tmp/signal.out"
+    grep -Fq 'stub: finished' "$edk2_tmp/update.log"
+    # The same holds for a restore.
+    rm -f "$edk2_tmp/stub-started"
+    setsid env "${edk2_env[@]}" DRAGON_Q8B_COMPATIBLE_FILE="$edk2_tmp/compatible" STUB_SLEEP=2 \
+        bash packaging/edk2/dragon-q8b-edk2-update restore_spinor "$edk2_tmp/backup/nor.bin" > "$edk2_tmp/signal.out" 2>&1 &
+    edk2_pid=$!
+    for _ in $(seq 100); do
+        [[ -e "$edk2_tmp/stub-started" ]] && break
+        sleep 0.1
+    done
+    test -e "$edk2_tmp/stub-started"
+    kill -HUP -- "-$edk2_pid"
+    kill -INT -- "-$edk2_pid"
+    kill -TERM -- "-$edk2_pid"
+    wait "$edk2_pid" || fail "restore_spinor was stopped by a signal while writing"
+    grep -Fq '5 partitions verified' "$edk2_tmp/signal.out"
+    edk2_restored
+fi
+
 step "QNN helper"
 # Never the host's own QNN state: on a board with an accepted licence the
 # installer would otherwise really run. Callers override single paths.
@@ -522,7 +808,52 @@ if grep -q 'ld\.so\.conf' <<<"$qnn_files"; then
     fail "QNN RPM must not add the SDK to the system-wide library path"
 fi
 
-built_rpm dragon-q8b-support >/dev/null
+# The firmware updater: Radxa's images and layout, Armbian's write routine,
+# licence statements under their own names, and nothing that runs on install.
+edk2_rpm=$(built_rpm dragon-q8b-edk2)
+edk2_files=$(rpm -qpl "$edk2_rpm")
+has_file "$edk2_files" /usr/bin/dragon-q8b-edk2-update
+has_file "$edk2_files" /usr/lib/dragon-q8b/edk2-spinor.sh
+has_file "$edk2_files" /usr/lib/dragon-q8b/edk2-version
+has_file "$edk2_files" /usr/lib/edk2/radxa/sc8280xp/rawprogram0.xml
+has_file "$edk2_files" /usr/lib/edk2/radxa/sc8280xp/patch0.xml
+has_file "$edk2_files" /usr/lib/edk2/radxa/sc8280xp/xbl.elf
+has_file "$edk2_files" /usr/lib/edk2/radxa/sc8280xp/prog_firehose_ddr.elf
+grep -Fxq '/usr/lib/edk2/radxa/radxa-dragon-q8b -> sc8280xp' \
+    <<<"$(rpm -qp --qf '[%{FILENAMES} -> %{FILELINKTOS}\n]' "$edk2_rpm")"
+has_file "$edk2_files" /usr/share/licenses/dragon-q8b-edk2/NOTICE
+has_file "$edk2_files" /usr/share/licenses/dragon-q8b-edk2/edk2-qualcomm.LICENSE
+has_file "$edk2_files" /usr/share/licenses/dragon-q8b-edk2/edk2-qualcomm.copyright
+fails has_file "$edk2_files" /usr/share/licenses/dragon-q8b-edk2/LICENSE
+test "$(rpm -qp --qf '%{LICENSE}' "$edk2_rpm")" = \
+    'LicenseRef-Radxa-Firmware-Unspecified AND GPL-2.0-only AND MIT'
+test "$(rpm -qp --qf '%{VERSION}' "$edk2_rpm")" = "${EDK2_QUALCOMM_VERSION//-/.}"
+grep -Fxq edl-ng <<<"$(rpm -qp --requires "$edk2_rpm")"
+# Installing or upgrading the package must never write firmware.
+if [[ -n "$(rpm -qp --scripts --triggers "$edk2_rpm")" ]]; then
+    fail "dragon-q8b-edk2 must not have scriptlets or triggers"
+fi
+if grep -Eq '^[-d]....w|^[-d].......w' <<<"$(rpm -qp --qf '[%{FILEMODES:perms} %{FILENAMES}\n]' "$edk2_rpm")"; then
+    fail "dragon-q8b-edk2 ships group- or world-writable files"
+fi
+
+edl_ng_rpm=$(built_rpm edl-ng)
+edl_ng_files=$(rpm -qpl "$edl_ng_rpm")
+has_file "$edl_ng_files" /usr/bin/edl-ng
+test "$(rpm -qp --qf '%{VERSION}' "$edl_ng_rpm")" = "$EDL_NG_VERSION"
+grep -Fxq dotnet-runtime-10.0 <<<"$(rpm -qp --requires "$edl_ng_rpm")"
+# LibUsbDotNet's prebuilt libusb for other operating systems is left out.
+if grep -Eq '/runtimes/|\.dylib$|libusb-1\.0\.dll$' <<<"$edl_ng_files"; then
+    fail "edl-ng RPM ships prebuilt native libraries for other operating systems"
+fi
+
+# The updater comes with the support bundle as a weak dependency, so it can
+# be removed again; installing it writes no firmware (no scriptlets, above).
+support_rpm=$(built_rpm dragon-q8b-support)
+grep -Fxq dragon-q8b-edk2 <<<"$(rpm -qp --recommends "$support_rpm")"
+if grep -Eq '^(dragon-q8b-edk2|edl-ng)' <<<"$(rpm -qp --requires "$support_rpm")"; then
+    fail "dragon-q8b-support must not require the firmware updater"
+fi
 
 step "Selective source build"
 bash scripts/build-srpms.sh --packages "dragon-q8b-boot dragon-q8b-fastrpc" --output "$work/selective"
