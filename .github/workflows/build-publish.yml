@@ -66,7 +66,7 @@ jobs:
             fedpkg fedora-packager \
             rpm-build rpmdevtools kernel-rpm-macros python3-devel \
             make gcc flex bison dtc binutils openssl tar gzip xz ShellCheck patch bc \
-            systemd-rpm-macros diffutils kernel-devel \
+            systemd-rpm-macros diffutils kernel-devel dotnet-sdk-10.0 util-linux \
             qemu-system-aarch64-core edk2-aarch64 genisoimage qemu-img
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,7 +165,7 @@ jobs:
             --release "$FEDORA_RELEASE" \
             --output "$RUNNER_TEMP/e2e-srpms" \
             --binary-output "$RUNNER_TEMP/e2e-rpms" \
-            --packages "dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc dragon-q8b-qnn dragon-q8b-support"
+            --packages "dragon-q8b-firmware dragon-q8b-boot dragon-q8b-overlays dragon-q8b-alsa-ucm dragon-q8b-fastrpc edl-ng dragon-q8b-edk2 dragon-q8b-qnn dragon-q8b-support"
           ls -l "$RUNNER_TEMP/e2e-rpms"
       - name: Run Fedora QEMU E2E validation
         if: env.EVENT_NAME != 'pull_request'

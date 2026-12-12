@@ -1,3 +1,4 @@
+d5f2b0affbbd83096f92228cca91af7845010dfebfb2654d96c603f2ae62707e  vendor/armbian/extensions/radxa-edk2-spinor.sh
 4d9d28c5ea3ee1a008d0831d75f245ad5ecacc3d3e429760fd411193d9f7204e  vendor/armbian/sc8280xp-edge-patches/0001-arm64-dts-qcom-sc8280xp-Fix-DWC3-core-register-size.patch
 924196be5c50eec3c932e8ba82af8c22f962ea4aa3b329abbb3301920e4094b5  vendor/armbian/sc8280xp-edge-patches/0002-arm64-dts-qcom-sc8280xp-Fix-GPI-DMA0-channel-count.patch
 cea188faca16f917026f8e8d9cdf46cbc468d15c906105c6ee62d9a33413b43c  vendor/armbian/sc8280xp-edge-patches/0003-arm64-dts-qcom-sc8280xp-add-missing-QUP-pinctrl-stat.patch
@@ -91,6 +92,9 @@ ed08396049da8e213faac1b841214408b9080cb92701ced5241bfe362e3bf88f  vendor/armbian
 1c3106017ce997fa11476a3e1f1821fc46ab6823ea7e1c3a94e5c857cdc78f87  vendor/armbian/sc8280xp-edge-patches/0125-arm64-dts-qcom-sc8280xp-Add-missing-QUP-UART-nodes.patch
 b5bf5c292af5937e050d80cab7c3f3bafa007a9b21b3395ef7b407986a94caab  vendor/armbian/sc8280xp-edge-patches/0302-media-iris-sc8280xp-accept-Gen1-firmware-too.patch
 61fe1cb29094cde19bde590923e647eab8e876052c07b367a543e3563a4e9103  vendor/armbian/sc8280xp-edge-patches/0303-media-iris-reload-firmware-when-a-session-stops-responding.patch
+4c9acb38d205c85d768ffb7a701c2a4c9eb7bb2216b6d38294d7a22ffc006915  vendor/edl-ng/edl-ng-1.6.0.tar.gz
+8d73ffebaeac441ddeedc433a219ba791da70cea929e795802c08759c7a08021  vendor/edl-ng/nuget-packages.tgz
 22f4bf93a35eddd85f3a346f1c7a97114c504d09a91a3bc7e4d5fcd02e07e6ab  vendor/radxa/alsa/alsa-ucm-conf-1.2.16.1-radxa-5.tar.gz
+970e4830fdfc906a68053a40824b5a94b6b48071c374f90c454b9774cef9b6f3  vendor/radxa/edk2/edk2-qualcomm-48835fa3de36ea80597cf39e7a41a9ddf9648f52.tar.gz
 838a1908e3cb12d7e85de9cb84bbe0035fc7b475f6a5cedff4fd89dd2e0af045  vendor/radxa/firmware/radxa-firmware-11ce94cd3c889c53e7cd681a39cdf6a10bef8daf.tar.gz
 12983221b0ecfe56064a3f5dad24c2ac2b45b0f2b9bba334753102959be932ff  vendor/radxa/overlays/radxa-overlays-8644ac58dfcbf7d2694398424be320f082aa64ae.tar.gz

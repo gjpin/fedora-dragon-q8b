@@ -24,7 +24,7 @@ fi
 # shellcheck disable=SC1090
 source "$env_file"
 
-for command in awk find grep sed sha256sum tar; do
+for command in awk base64 find grep mktemp od sed sha256sum tar tr; do
     command -v "$command" >/dev/null || die "missing required command: $command"
 done
 
@@ -147,6 +147,90 @@ check_lock_hash radxa_overlays_archive_sha256 \
 check_lock_hash alsa_ucm_archive_sha256 \
     "vendor/radxa/alsa/alsa-ucm-conf-${ALSA_UCM_VERSION}.tar.gz"
 check_lock_hash patch_manifest_sha256 config/armbian-sc8280xp-edge-patches.sha256
+
+# Radxa's prebuilt EDK2 firmware for the SPI NOR (dragon-q8b-edk2).
+[[ "${EDK2_QUALCOMM_REF:-}" =~ $commit_re ]] || die "EDK2_QUALCOMM_REF is not a commit id"
+[[ "${EDK2_QUALCOMM_VERSION:-}" =~ ^[0-9]+(\.[0-9]+)*-[0-9]+$ ]] || \
+    die "EDK2_QUALCOMM_VERSION is not a Radxa release tag such as 0.1.0-9"
+edk2_archive="$repo_root/vendor/radxa/edk2/edk2-qualcomm-${EDK2_QUALCOMM_REF}.tar.gz"
+[[ -r "$edk2_archive" ]] || die "missing Radxa EDK2 archive"
+tar -tzf "$edk2_archive" >/dev/null || die "invalid Radxa EDK2 archive"
+# dragon-q8b-edk2 ships both of Radxa's licence statements and the SC8280XP
+# images with their flash layout.
+for edk2_file in LICENSE debian/copyright src/sc8280xp/rawprogram0.xml src/sc8280xp/patch0.xml; do
+    archive_has_file "$edk2_archive" "$edk2_file" || die "Radxa EDK2 archive has no $edk2_file"
+done
+# The RPM version is Radxa's release tag, which is the package version in the
+# vendored commit.
+archive_edk2_version=$(tar -xzOf "$edk2_archive" \
+    "edk2-qualcomm-${EDK2_QUALCOMM_REF}/debian/changelog" | \
+    sed -n '1s/^edk2-qualcomm (\([^)]*\)).*/\1/p')
+[[ "$archive_edk2_version" == "$EDK2_QUALCOMM_VERSION" ]] || \
+    die "EDK2_QUALCOMM_VERSION is $EDK2_QUALCOMM_VERSION, the vendored archive is ${archive_edk2_version:-unknown}"
+check_lock_value edk2_qualcomm_ref "$EDK2_QUALCOMM_REF"
+check_lock_value edk2_qualcomm_version "$EDK2_QUALCOMM_VERSION"
+check_lock_hash edk2_qualcomm_archive_sha256 \
+    "vendor/radxa/edk2/edk2-qualcomm-${EDK2_QUALCOMM_REF}.tar.gz"
+
+# The SPI NOR write routine dragon-q8b-edk2.spec extracts from Armbian's
+# extension: the function must be there in the form the spec matches.
+armbian_edk2_extension="$repo_root/vendor/armbian/extensions/radxa-edk2-spinor.sh"
+[[ -r "$armbian_edk2_extension" ]] || die "missing Armbian radxa-edk2-spinor extension"
+grep -q '^function write_uboot_platform_mtd() {$' "$armbian_edk2_extension" || \
+    die "Armbian radxa-edk2-spinor extension has no write_uboot_platform_mtd()"
+grep -Fq 'edl-ng --hostdev-as-target' \
+    <<<"$(sed -n '/^function write_uboot_platform_mtd() {$/,/^}$/p' "$armbian_edk2_extension")" || \
+    die "write_uboot_platform_mtd() no longer writes with edl-ng --hostdev-as-target"
+check_lock_hash armbian_edk2_extension_sha256 \
+    vendor/armbian/extensions/radxa-edk2-spinor.sh
+
+# edl-ng, pinned by hand, and the NuGet packages it is built from.
+[[ "${EDL_NG_TAG:-}" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || die "EDL_NG_TAG is not a release tag such as v1.6.0"
+[[ "${EDL_NG_VERSION:-}" == "${EDL_NG_TAG#v}" ]] || die "EDL_NG_VERSION is not EDL_NG_TAG without its v"
+edl_ng_archive="$repo_root/vendor/edl-ng/edl-ng-${EDL_NG_VERSION}.tar.gz"
+nuget_archive="$repo_root/vendor/edl-ng/nuget-packages.tgz"
+[[ -r "$edl_ng_archive" ]] || die "missing edl-ng source archive"
+[[ -r "$nuget_archive" ]] || die "missing edl-ng NuGet archive"
+tar -tzf "$edl_ng_archive" >/dev/null || die "invalid edl-ng source archive"
+archive_has_license "$edl_ng_archive" || die "edl-ng source archive has no license file"
+check_lock_value edl_ng_tag "$EDL_NG_TAG"
+check_lock_value edl_ng_version "$EDL_NG_VERSION"
+check_lock_hash edl_ng_archive_sha256 "vendor/edl-ng/edl-ng-${EDL_NG_VERSION}.tar.gz"
+check_lock_hash edl_ng_nuget_archive_sha256 vendor/edl-ng/nuget-packages.tgz
+# The NuGet archive is binary code that runs during the build (it contains the
+# compiler's analyzers) and ends up in the package. It must hold exactly the
+# packages that this edl-ng release lists in pkgs/edl-ng/deps.json, each with
+# the SHA-256 recorded there, so a rebuilt archive cannot carry anything else.
+nuget_work=$(mktemp -d -t dragon-q8b-nuget.XXXXXX)
+trap 'rm -rf "$nuget_work"' EXIT
+mkdir "$nuget_work/archive"
+tar -xzf "$nuget_archive" -C "$nuget_work/archive" || die "invalid edl-ng NuGet archive"
+tar -xzOf "$edl_ng_archive" "edl-ng-${EDL_NG_VERSION}/pkgs/edl-ng/deps.json" > "$nuget_work/deps.json" || \
+    die "edl-ng source archive has no pkgs/edl-ng/deps.json"
+# One "<file name> <sha256 as base64>" line per entry of deps.json.
+awk -F'"' '
+    $2 == "pname" {name = tolower($4)}
+    $2 == "version" {version = tolower($4)}
+    $2 == "hash" {hash = $4}
+    /^[[:space:]]*}/ {
+        if (name == "" || version == "" || hash !~ /^sha256-/) exit 1
+        print name "." version ".nupkg", substr(hash, 8)
+        name = version = hash = ""
+    }
+' "$nuget_work/deps.json" > "$nuget_work/expected" || die "cannot read edl-ng pkgs/edl-ng/deps.json"
+[[ -s "$nuget_work/expected" ]] || die "edl-ng pkgs/edl-ng/deps.json lists no packages"
+while read -r nupkg expected_base64; do
+    [[ "$nupkg" =~ ^[a-z0-9][a-z0-9._-]*\.nupkg$ ]] || die "unexpected NuGet package name in deps.json: $nupkg"
+    [[ -f "$nuget_work/archive/nuget-packages/$nupkg" ]] || die "NuGet archive lacks $nupkg"
+    expected_hash=$(base64 -d <<<"$expected_base64" | od -An -v -tx1 | tr -d ' \n')
+    actual_hash=$(sha256sum "$nuget_work/archive/nuget-packages/$nupkg" | awk '{print $1}')
+    [[ "$actual_hash" == "$expected_hash" ]] || \
+        die "NuGet package $nupkg does not match the hash in edl-ng's deps.json"
+done < "$nuget_work/expected"
+nuget_listed=$(awk '{print "nuget-packages/" $1}' "$nuget_work/expected" | LC_ALL=C sort)
+nuget_vendored=$(cd "$nuget_work/archive" && find . -mindepth 1 ! -path ./nuget-packages -printf '%P\n' | LC_ALL=C sort)
+[[ "$nuget_listed" == "$nuget_vendored" ]] || \
+    die "NuGet archive holds files that edl-ng's deps.json does not list"
 
 [[ ! -e "$repo_root/vendor/qualcomm/fastrpc" ]] || \
     die "FastRPC comes from Fedora; vendor/qualcomm/fastrpc must not exist"

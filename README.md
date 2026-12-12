@@ -77,6 +77,74 @@ moving the board onto one:
 Kernels published before December 2026 used the build id `dragonq8b`, which
 ranks below `fc`; they are replaced by the first `q8b` build.
 
+### SPI NOR / EDK2 firmware updates
+
+The `dragon-q8b-edk2` package ships Radxa's prebuilt EDK II images for
+SC8280XP in `/usr/lib/edk2/radxa/sc8280xp` (also reachable through the
+`radxa-dragon-q8b` symlink) and the `dragon-q8b-edk2-update` command, which
+writes them to the board's SPI NOR from the running system. `dragon-q8b-support`
+recommends it, so DNF installs it with the support package unless weak
+dependencies are turned off, as the bootstrap script does; it can be removed
+again. Installing or upgrading it never writes firmware: that only happens
+when you run `update_spinor` or `restore_spinor`.
+
+```shell
+sudo dnf install dragon-q8b-edk2        # also installs edl-ng and the .NET runtime
+sudo dragon-q8b-edk2-update status      # read-only: packaged images vs. the NOR
+sudo dragon-q8b-edk2-update update_spinor
+sudo dragon-q8b-edk2-update backup_spinor /root/spinor-my-backup.bin
+sudo dragon-q8b-edk2-update restore_spinor /root/spinor-my-backup.bin
+```
+
+There is no firmware file to download and no device name to pass. The NOR
+belongs to TrustZone and is reached through the `qcom_scm_storage` MTD device,
+which the Q8B kernel provides (`CONFIG_MTD_QCOM_SCM_STORAGE`); it is found by
+that name, not by a fixed `/dev/mtdN`.
+
+`update_spinor` uses the routine from Armbian's `radxa-edk2-spinor` extension
+unchanged. It
+
+- only runs on a Radxa Dragon Q8B (other Qualcomm boards can have a
+  `qcom_scm_storage` device too, and these images would leave them unbootable),
+- does not replace a newer firmware: the images come from Radxa's
+  [`edk2-qualcomm`](https://github.com/radxa-pkg/edk2-qualcomm) package, which
+  can be behind the builds on
+  [Radxa's download page](https://docs.radxa.com/en/dragon/q8b/download), so a
+  board may already be ahead of this package. The build time in the XBL image
+  decides; `update_spinor --allow-downgrade` writes the older firmware anyway,
+- saves the current NOR to `/var/backups/spinor-<timestamp>.bin` first (32 MiB
+  per update, readable by root only),
+- writes the boot chain images with `edl-ng` from a scratch copy and reads each
+  one back; partitions without an image, among them the UEFI variable store
+  and the board's provisioning data, are not touched,
+- ignores a lost terminal, Ctrl-C and `SIGTERM` while it writes, so a dropped
+  SSH session cannot stop it half way, and appends its output to
+  `/var/log/dragon-q8b-edk2-update.log`.
+
+Writing takes about a minute. The new firmware is used from the next boot.
+`status` prints when the packaged firmware and the one in the NOR were built
+and exits with 0 when the NOR already holds the packaged images, with 2 when
+at least one differs, and with 3 when they differ and the NOR holds the newer
+firmware.
+
+If the update fails, **do not reboot or power off**. The board keeps running
+the firmware it booted with, so run `update_spinor` again; it starts over. If
+it keeps failing, or the new firmware boots but misbehaves,
+`restore_spinor <backup>` undoes the update from the running system. It takes
+only a full dump of this NOR with the same partition layout, writes every
+partition an update writes (and both partition tables) back from it with the
+same protection against a lost terminal, and reads them back. TrustZone
+refuses writes to the partitions it keeps for itself, so those, the UEFI
+variables among them, stay as they are; a dump cannot be written back in one
+piece from the running system.
+
+A board that no longer boots cannot be repaired from its own system. It has to
+be flashed from another computer in EDL mode with the `prog_firehose_*.elf`
+programmer from the same firmware directory, as described in
+[Radxa's SPI firmware guide](https://docs.radxa.com/en/dragon/q8b/low-level-dev/spi-fw).
+Keep a copy of a backup, or of the firmware directory, off the board for that
+case. The bootstrap script and a normal `dnf upgrade` never flash firmware.
+
 ## COPR and GitHub Actions
 
 The scheduled refresh workflow checks Radxa firmware, overlays, ALSA

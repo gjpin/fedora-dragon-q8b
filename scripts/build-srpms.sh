@@ -27,6 +27,9 @@ RADXA_FIRMWARE_REF=${RADXA_FIRMWARE_REF_OVERRIDE:-$RADXA_FIRMWARE_REF}
 RADXA_FIRMWARE_VERSION=${RADXA_FIRMWARE_VERSION_OVERRIDE:-$RADXA_FIRMWARE_VERSION}
 RADXA_OVERLAYS_REF=${RADXA_OVERLAYS_REF_OVERRIDE:-$RADXA_OVERLAYS_REF}
 ALSA_UCM_VERSION=${ALSA_UCM_VERSION_OVERRIDE:-$ALSA_UCM_VERSION}
+EDK2_QUALCOMM_REF=${EDK2_QUALCOMM_REF_OVERRIDE:-$EDK2_QUALCOMM_REF}
+EDK2_QUALCOMM_VERSION=${EDK2_QUALCOMM_VERSION_OVERRIDE:-$EDK2_QUALCOMM_VERSION}
+EDL_NG_VERSION=${EDL_NG_VERSION_OVERRIDE:-$EDL_NG_VERSION}
 QAIRT_VERSION=${QAIRT_VERSION_OVERRIDE:-$QAIRT_VERSION}
 QAIRT_DOWNLOAD_URL=${QAIRT_DOWNLOAD_URL_OVERRIDE:-$QAIRT_DOWNLOAD_URL}
 QAIRT_ARCHIVE_SHA256=${QAIRT_ARCHIVE_SHA256_OVERRIDE:-$QAIRT_ARCHIVE_SHA256}
@@ -130,6 +133,8 @@ package_dirs=(
     "overlays:dragon-q8b-overlays"
     "alsa:dragon-q8b-alsa-ucm"
     "fastrpc:dragon-q8b-fastrpc"
+    "edl-ng:edl-ng"
+    "edk2:dragon-q8b-edk2"
     "qnn:dragon-q8b-qnn"
     "kernel-meta:dragon-q8b-kernel"
     "meta:dragon-q8b-support"
@@ -171,6 +176,21 @@ for entry in "${package_dirs[@]}"; do
             "$topdir/SOURCES/"
         sed -i "s/^%global alsa_ucm_version .*/%global alsa_ucm_version $ALSA_UCM_VERSION/" \
             "$topdir/SPECS/$spec_name"
+    fi
+    if [[ "$package_dir" == edl-ng ]]; then
+        sed -i "s/^%global edl_ng_version .*/%global edl_ng_version $EDL_NG_VERSION/" "$topdir/SPECS/$spec_name"
+        cp "$repo_root/vendor/edl-ng/edl-ng-${EDL_NG_VERSION}.tar.gz" \
+            "$topdir/SOURCES/"
+        cp "$repo_root/vendor/edl-ng/nuget-packages.tgz" \
+            "$topdir/SOURCES/"
+    fi
+    if [[ "$package_dir" == edk2 ]]; then
+        sed -i "s/^%global _source_edk2_ref .*/%global _source_edk2_ref $EDK2_QUALCOMM_REF/" "$topdir/SPECS/$spec_name"
+        sed -i "s/^%global _source_edk2_version .*/%global _source_edk2_version $EDK2_QUALCOMM_VERSION/" "$topdir/SPECS/$spec_name"
+        cp "$repo_root/vendor/radxa/edk2/edk2-qualcomm-${EDK2_QUALCOMM_REF}.tar.gz" \
+            "$topdir/SOURCES/"
+        cp "$repo_root/vendor/armbian/extensions/radxa-edk2-spinor.sh" \
+            "$topdir/SOURCES/radxa-edk2-spinor.sh"
     fi
     if [[ "$package_dir" == qnn ]]; then
         for qnn_source in dragon-q8b-qnn-sync dragon-q8b-qnn.conf; do

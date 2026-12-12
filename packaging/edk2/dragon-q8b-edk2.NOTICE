@@ -1,0 +1,45 @@
+dragon-q8b-edk2: where the files come from and how they are licensed
+=====================================================================
+
+Firmware images
+---------------
+
+The files under /usr/lib/edk2/radxa/sc8280xp are the prebuilt boot firmware
+for Qualcomm SC8280XP that Radxa publishes for the Dragon Q8B: an EDK II
+build together with Qualcomm's boot chain (XBL, TrustZone, hypervisor, AOP
+and other images) and the Firehose programmers used for recovery. They are
+copied, unmodified, from the src/sc8280xp directory of Radxa's repository:
+
+    https://github.com/radxa-pkg/edk2-qualcomm
+
+That repository states a single licence for all of its files,
+GPL-3.0-or-later, in its LICENSE and debian/copyright files. Both are
+installed next to this notice exactly as Radxa publishes them:
+
+    edk2-qualcomm.LICENSE
+    edk2-qualcomm.copyright
+
+The repository contains no separate licence text from Qualcomm for the
+binaries and no source code for them.
+
+This package grants no rights of its own. The terms under which the binaries
+may be used and redistributed are those of their copyright holders; questions
+about them belong with Radxa and Qualcomm.
+
+Update tool
+-----------
+
+/usr/lib/dragon-q8b/edk2-spinor.sh is the function write_uboot_platform_mtd()
+from extensions/radxa-edk2-spinor.sh of the Armbian build framework, copied
+unchanged:
+
+    https://github.com/armbian/build
+
+The Armbian build framework is licensed under the GNU General Public License,
+version 2 (SPDX: GPL-2.0-only); the licence text is the LICENSE file of that
+repository.
+
+/usr/bin/dragon-q8b-edk2-update is part of fedora-dragon-q8b and is licensed
+under the MIT licence:
+
+    https://github.com/gjpin/fedora-dragon-q8b

@@ -18,8 +18,8 @@ Options:
 
 Known packages:
   kernel, dragon-q8b-firmware, dragon-q8b-boot, dragon-q8b-overlays,
-  dragon-q8b-alsa-ucm, dragon-q8b-fastrpc, dragon-q8b-qnn,
-  dragon-q8b-kernel, dragon-q8b-support
+  dragon-q8b-alsa-ucm, dragon-q8b-fastrpc, edl-ng, dragon-q8b-edk2,
+  dragon-q8b-qnn, dragon-q8b-kernel, dragon-q8b-support
 EOF
 }
 
@@ -30,6 +30,8 @@ ALL_PACKAGES=(
     dragon-q8b-overlays
     dragon-q8b-alsa-ucm
     dragon-q8b-fastrpc
+    edl-ng
+    dragon-q8b-edk2
     dragon-q8b-qnn
     dragon-q8b-kernel
     dragon-q8b-support
@@ -43,6 +45,8 @@ normalize_pkg_name() {
         overlays|dragon-q8b-overlays) echo "dragon-q8b-overlays" ;;
         alsa|alsa-ucm|dragon-q8b-alsa|dragon-q8b-alsa-ucm) echo "dragon-q8b-alsa-ucm" ;;
         fastrpc|dragon-q8b-fastrpc) echo "dragon-q8b-fastrpc" ;;
+        edl-ng|edl) echo "edl-ng" ;;
+        edk2|dragon-q8b-edk2|edk2-qualcomm) echo "dragon-q8b-edk2" ;;
         qnn|dragon-q8b-qnn) echo "dragon-q8b-qnn" ;;
         kernel-meta|dragon-q8b-kernel) echo "dragon-q8b-kernel" ;;
         meta|support|dragon-q8b-support) echo "dragon-q8b-support" ;;
@@ -207,6 +211,13 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 packaging/fastrpc/*)
                     select_pkg dragon-q8b-fastrpc
                     ;;
+                packaging/edl-ng/*|vendor/edl-ng/*)
+                    select_pkg edl-ng
+                    ;;
+                # The Armbian extension holds the SPI NOR write routine.
+                packaging/edk2/*|vendor/radxa/edk2/*|vendor/armbian/extensions/*)
+                    select_pkg dragon-q8b-edk2
+                    ;;
                 packaging/qnn/*|scripts/qairt-catalog.sh)
                     select_pkg dragon-q8b-qnn
                     ;;
@@ -238,6 +249,8 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                         if grep -Eq '^[+-]RADXA_FIRMWARE' <<< "$env_diff"; then select_pkg dragon-q8b-firmware; fi
                         if grep -Eq '^[+-]RADXA_OVERLAYS' <<< "$env_diff"; then select_pkg dragon-q8b-overlays; fi
                         if grep -Eq '^[+-]ALSA_UCM' <<< "$env_diff"; then select_pkg dragon-q8b-alsa-ucm; fi
+                        if grep -Eq '^[+-]EDL_NG' <<< "$env_diff"; then select_pkg edl-ng; fi
+                        if grep -Eq '^[+-]EDK2_QUALCOMM' <<< "$env_diff"; then select_pkg dragon-q8b-edk2; fi
                         if grep -Eq '^[+-]QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
                         if grep -Eq '^[+-](ARMBIAN|FEDORA_KERNEL)' <<< "$env_diff"; then
                             select_pkg kernel
@@ -267,6 +280,10 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                                 radxa_overlays*) select_pkg dragon-q8b-overlays ;;
                                 alsa_ucm*) select_pkg dragon-q8b-alsa-ucm ;;
                                 qairt*) select_pkg dragon-q8b-qnn ;;
+                                edl_ng*) select_pkg edl-ng ;;
+                                # Before armbian*: the extension is not a
+                                # kernel input.
+                                edk2_qualcomm*|armbian_edk2_extension*) select_pkg dragon-q8b-edk2 ;;
                                 armbian*|patch_manifest*|fedora_kernel*)
                                     select_pkg kernel
                                     select_pkg dragon-q8b-kernel

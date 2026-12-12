@@ -38,7 +38,7 @@ jobs:
             findutils diffutils grep sed awk gzip patch bc \
             fedpkg fedora-packager rpm-build rpmdevtools kernel-rpm-macros python3-devel \
             make gcc flex bison dtc openssl systemd-rpm-macros kernel-devel \
-            openssl-devel elfutils-libelf-devel dwarves perl-interpreter
+            openssl-devel elfutils-libelf-devel dwarves perl-interpreter dotnet-sdk-10.0 util-linux
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
