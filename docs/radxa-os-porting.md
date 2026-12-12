@@ -42,18 +42,19 @@ and only the Q8B profiles plus the conf.d lookup files are packaged.
    except `config/armbian-sc8280xp-edge-patches.exclude`, and it includes
    Armbian's Q8B board DTS series. Every value taken from upstream is checked
    against a strict pattern before it is written to a file that scripts
-   source. Before the workflow commits anything it runs
-   `scripts/ci-checks.sh`, which builds every support package from the tree
-   about to be committed; if that fails, nothing is committed to `main`.
+   source. The workflow never commits to `main`: a refresh goes to the
+   branch `bot/vendor-refresh` with a pull request, and merging it publishes.
+   Before that it runs `scripts/ci-checks.sh`, which builds every support
+   package from the refreshed tree; if that fails, no pull request is opened.
 2. If any kernel input changed, the vendor workflow runs
    `verify-kernel-build.sh --compile` (steps 3-5 below, a Q8B DTB compile with
    content checks, an apply test of every packaged overlay, and a compile of
    the patched sources with Fedora's aarch64 config). Only a passing candidate
-   is committed to `main`; a failing one goes to the `bot/kernel-refresh` pull
-   request and `main` is refreshed with `--hold-kernel`, so
-   firmware/overlay/ALSA/QAIRT updates are not blocked. Fixes pushed to that
-   branch are not overwritten by later nightly runs, and a failure to reach
-   Fedora's sources only postpones the kernel refresh.
+   is part of the `bot/vendor-refresh` pull request; a failing one goes to
+   the `bot/kernel-refresh` pull request and the rest is refreshed with
+   `--hold-kernel`, so firmware/overlay/ALSA/QAIRT updates are not blocked.
+   Fixes pushed to either branch are not overwritten by later nightly runs,
+   and a failure to reach Fedora's sources only postpones the kernel refresh.
 3. `prepare-kernel-source.sh` checks out the pinned Fedora kernel dist-git
    commit, verifies the local Armbian SC8280XP queue (substituting reviewed
    rebases from `config/armbian-sc8280xp-edge-overrides/` when the upstream
@@ -72,8 +73,8 @@ and only the Q8B profiles plus the conf.d lookup files are packaged.
    serial, I²C, and SPI paths.
 6. Pull-request CI builds source RPMs in Fedora 45 from the pinned Fedora
    kernel source plus the vendored Radxa/Armbian inputs. Path-filtered
-   pushes to `main` (including merged pull requests), a manual
-   `workflow_dispatch` and the vendor refresh workflow also run QEMU E2E and
+   pushes to `main` (including merged pull requests, which is how a
+   vendor refresh lands) and a manual `workflow_dispatch` also run QEMU E2E and
    then publish the affected packages to COPR. The kernel build ID and support-package release include the
    workflow run and attempt numbers, so rebuilt content cannot collide with an
    older COPR NVR.

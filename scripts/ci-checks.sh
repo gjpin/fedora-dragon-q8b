@@ -86,7 +86,7 @@ done
 test "$(wc -l < config/armbian-sc8280xp-edge-patches.list)" -eq \
     "$(wc -l < config/armbian-sc8280xp-edge-patches.sha256)"
 for script in prepare-kernel-source build-srpms detect-affected-packages validate-e2e \
-        test-e2e-qemu verify-kernel-build refresh-vendor; do
+        test-e2e-qemu verify-kernel-build refresh-vendor propose-refresh; do
     bash "scripts/$script.sh" --help >/dev/null
 done
 
@@ -119,6 +119,105 @@ fails detect --packages "auto,kernal" || fail "detect-affected-packages.sh accep
 fails bash scripts/build-srpms.sh --output "$work/typo" --packages kernal || \
     fail "build-srpms.sh accepted an unknown package"
 fails bash scripts/validate-srpms.sh "$work" || fail "validate-srpms.sh accepted a directory without SRPMs"
+
+step "Refresh proposals"
+# A copy of the scripts in a scratch repository with a remote of its own; gh
+# is replaced by a recorder.
+proposal="$work/proposal"
+mkdir -p "$proposal/bin" "$proposal/repo/scripts" "$proposal/repo/config" \
+    "$proposal/repo/vendor/radxa" "$proposal/repo/packaging/qnn"
+cat > "$proposal/bin/gh" <<'GH'
+#!/usr/bin/env bash
+printf 'gh %s\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+    "pr list") cat "$GH_OPEN" 2>/dev/null || true ;;
+    "pr create") echo 7 > "$GH_OPEN" ;;
+    "pr close") rm -f "$GH_OPEN" ;;
+esac
+GH
+chmod +x "$proposal/bin/gh"
+cp scripts/propose-refresh.sh scripts/detect-affected-packages.sh "$proposal/repo/scripts/"
+cp config/dragon-q8b.env config/armbian-sc8280xp-edge-patches.list \
+    config/armbian-sc8280xp-edge-patches.sha256 "$proposal/repo/config/"
+cp packaging/inputs.lock "$proposal/repo/packaging/"
+echo firmware > "$proposal/repo/vendor/radxa/firmware"
+echo qnn > "$proposal/repo/packaging/qnn/placeholder"
+git init -q --bare "$proposal/remote.git"
+(
+    cd "$proposal/repo"
+    export PATH="$proposal/bin:$PATH" GH_LOG="$proposal/gh.log" GH_OPEN="$proposal/open"
+    propose() { bash scripts/propose-refresh.sh "$@"; }
+    push() {
+        propose push --branch bot/vendor-refresh --title 'Refresh' --message 'chore: refresh' \
+            --kernel-result unchanged | tail -n 1
+    }
+    # What a night's refresh leaves behind: main as it is upstream, plus pins.
+    night() {
+        git switch -q --force main
+        git reset -q --hard origin/main
+        git clean -fdq
+        sed -i "s/^ALSA_UCM_VERSION=.*/ALSA_UCM_VERSION=$1/" config/dragon-q8b.env
+    }
+    remote_branch() { git -C "$proposal/remote.git" rev-parse --verify -q "$1"; }
+    git init -q -b main .
+    git config user.name Maintainer
+    git config user.email maintainer@example.org
+    git add -A
+    git commit -q -m base
+    git remote add origin "$proposal/remote.git"
+    git push -q origin main
+    git fetch -q origin
+    main_before=$(remote_branch main)
+
+    fails propose changed || fail "propose-refresh.sh: a clean tree counts as changed"
+    test "$(push)" = current
+    night 9.9.1
+    propose changed
+    test "$(propose status --branch bot/vendor-refresh)" = absent
+    test -z "$(git diff --cached --name-only)" || fail "propose-refresh.sh status touched the index"
+    test "$(push)" = pushed
+    test "$(remote_branch main)" = "$main_before" || fail "propose-refresh.sh moved main"
+    test "$(git -C "$proposal/remote.git" log -1 --format=%ae bot/vendor-refresh)" = \
+        '41898282+github-actions[bot]@users.noreply.github.com'
+    grep -q '^gh pr create --base main --head bot/vendor-refresh ' "$GH_LOG"
+    # An ALSA UCM bump is not a kernel rebuild: only changed pins count, not
+    # the pins next to them in the diff.
+    test "$(bash scripts/detect-affected-packages.sh --base HEAD~1 --head HEAD)" = dragon-q8b-alsa-ucm
+
+    # The next night finds the same upstream state: nothing is pushed again.
+    night 9.9.1
+    test "$(propose status --branch bot/vendor-refresh)" = same
+    test "$(push)" = unchanged
+    # Upstream moved on: the branch is replaced and its pull request updated.
+    night 9.9.2
+    test "$(propose status --branch bot/vendor-refresh)" = different
+    test "$(push)" = pushed
+    grep -q '^gh pr edit 7 ' "$GH_LOG"
+
+    # A maintainer's commit on the branch is never overwritten or deleted.
+    git switch -q --force -C fix origin/bot/vendor-refresh
+    echo fix > vendor/radxa/fix
+    git add -A
+    git commit -q -m 'maintainer fix'
+    git push -q origin HEAD:bot/vendor-refresh
+    kept=$(remote_branch bot/vendor-refresh)
+    night 9.9.3
+    test "$(push)" = manual
+    test "$(remote_branch bot/vendor-refresh)" = "$kept" ||
+        fail "propose-refresh.sh replaced a maintainer's branch"
+    propose close --branch bot/vendor-refresh --comment obsolete
+    test -e "$GH_OPEN" || fail "propose-refresh.sh closed a pull request with a maintainer's commits"
+
+    # Without such commits an obsolete pull request is closed.
+    git push -q --force origin "$kept~1:refs/heads/bot/vendor-refresh"
+    propose close --branch bot/vendor-refresh --comment obsolete
+    test ! -e "$GH_OPEN" || fail "propose-refresh.sh left an obsolete pull request open"
+    fails propose push --branch bot/vendor-refresh --title T --message m ||
+        fail "propose-refresh.sh pushed without a description or kernel result"
+)
+# The workflow itself never writes to main.
+fails grep -Eq 'HEAD:main|HEAD:refs/heads/main|gh workflow run|gh pr merge' .github/workflows/refresh-vendor.yml ||
+    fail "refresh-vendor.yml pushes to main, merges or dispatches a publish"
 
 step "Board helpers"
 # The thermal default must be a governor Fedora's kernel builds.

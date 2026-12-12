@@ -229,12 +229,17 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                 config/dragon-q8b.env)
                     # Inspect changed env lines if possible
                     if [[ -n "$base_ref" ]] && git rev-parse --verify "$base_ref" >/dev/null 2>&1; then
-                        env_diff=$(git diff "$base_ref" "$head_ref" -- config/dragon-q8b.env 2>/dev/null || true)
-                        if grep -Eq 'RADXA_FIRMWARE' <<< "$env_diff"; then select_pkg dragon-q8b-firmware; fi
-                        if grep -Eq 'RADXA_OVERLAYS' <<< "$env_diff"; then select_pkg dragon-q8b-overlays; fi
-                        if grep -Eq 'ALSA_UCM' <<< "$env_diff"; then select_pkg dragon-q8b-alsa-ucm; fi
-                        if grep -Eq 'QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
-                        if grep -Eq 'ARMBIAN|FEDORA_KERNEL' <<< "$env_diff"; then
+                        # Only the lines that changed count. The context
+                        # lines and hunk headers of a diff name the pins next
+                        # to them, and would make an ALSA UCM bump rebuild
+                        # the kernel.
+                        env_diff=$(git diff -U0 "$base_ref" "$head_ref" -- config/dragon-q8b.env 2>/dev/null |
+                            grep -E '^[+-][A-Z0-9_]+=' || true)
+                        if grep -Eq '^[+-]RADXA_FIRMWARE' <<< "$env_diff"; then select_pkg dragon-q8b-firmware; fi
+                        if grep -Eq '^[+-]RADXA_OVERLAYS' <<< "$env_diff"; then select_pkg dragon-q8b-overlays; fi
+                        if grep -Eq '^[+-]ALSA_UCM' <<< "$env_diff"; then select_pkg dragon-q8b-alsa-ucm; fi
+                        if grep -Eq '^[+-]QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
+                        if grep -Eq '^[+-](ARMBIAN|FEDORA_KERNEL)' <<< "$env_diff"; then
                             select_pkg kernel
                             select_pkg dragon-q8b-kernel
                         fi

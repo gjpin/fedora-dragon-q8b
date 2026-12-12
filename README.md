@@ -81,21 +81,31 @@ ranks below `fc`; they are replaced by the first `q8b` build.
 
 The scheduled refresh workflow checks Radxa firmware, overlays, ALSA
 UCM, Armbian `sc8280xp-edge`, and the Fedora 45 kernel. When one changes, it
-updates the pins, commits them to `main`, and starts the build workflow. That
-run builds SRPMs, executes QEMU E2E against locally built RPMs, and, if the
-tests pass, submits the SRPMs to COPR (`dragon-q8b`).
+updates the pins on the branch `bot/vendor-refresh` and opens a pull request.
+It never commits to `main`, and nothing is published until a maintainer
+merges that pull request. The merge is the push to `main` that starts the
+build workflow: it builds SRPMs, executes QEMU E2E against locally built
+RPMs, and, if the tests pass, submits the SRPMs to COPR (`dragon-q8b`).
+
+Merge when a board that installs from the COPR may reboot into the result:
+nothing in the refresh or the build runs on hardware. The pull request lists
+the changed pins, the packages a merge rebuilds and what the refresh run
+checked. GitHub does not start the pull-request checks for a pull request
+that a workflow opened; close and reopen it to run them. While the pull
+request is open, later nightly runs replace the branch with the newest
+upstream state, unless it has a commit from a maintainer, and skip a state
+the branch already holds.
 
 The kernel pin follows the newest kernel that Fedora has released as a stable
 update (Bodhi), at the dist-git commit Koji built it from. Builds that are
 still in `updates-testing` are not picked up, and the pin never moves back to
 an older build.
 
-Before anything is committed, the refresh runs `scripts/ci-checks.sh` on the
-refreshed tree: ShellCheck, the vendored-input checks, the helper scripts'
+Before the pull request is opened, the refresh runs `scripts/ci-checks.sh` on
+the refreshed tree: ShellCheck, the vendored-input checks, the helper scripts'
 tests, and a source and binary build of every support package. If an upstream
 change breaks one of them (a renamed Radxa patch, a moved firmware file), the
-run fails, nothing is committed, and `main` keeps its pins until the packaging
-is adapted.
+run fails and no pull request is opened until the packaging is adapted.
 
 New kernel inputs (a Fedora kernel update or a changed Armbian queue) must
 first pass `scripts/verify-kernel-build.sh --compile`: every queued patch
@@ -103,8 +113,8 @@ applies, Fedora's `%prep` accepts `config/kernel-local`, the Q8B DTB compiles
 and has what the packages and drivers rely on, every packaged overlay applies
 to it, and the patched sources compile with Fedora's aarch64 config. A
 candidate that fails is pushed to the `bot/kernel-refresh` branch with a pull
-request for review, and `main` keeps the previous kernel pins while the
-non-kernel updates still land. For that pull request to be opened, allow
+request of its own, and the `bot/vendor-refresh` pull request then carries
+only the non-kernel updates. For these pull requests to be opened, allow
 GitHub Actions to create pull requests in the repository settings.
 
 To unblock a candidate, push fixes to `bot/kernel-refresh` and merge the pull
@@ -135,12 +145,11 @@ Configure these repository secrets before scheduled publishing:
 
 Path-filtered pushes and pull requests build and validate source RPMs in a
 Fedora container. Pushes to `main` also run QEMU E2E and then publish the
-affected packages to COPR, so merging a pull request (including a reviewed
-kernel refresh) publishes it. The vendor refresh workflow and a maintainer
-running **Build and publish Fedora Dragon Q8B packages** publish the same way;
-pull requests never do. Only the packages whose inputs changed are rebuilt: a
-firmware-only refresh does not ship a new kernel. QEMU is not a substitute for
-hardware.
+affected packages to COPR, so merging a pull request (a vendor refresh or a
+reviewed kernel refresh) publishes it. A maintainer running **Build and
+publish Fedora Dragon Q8B packages** publishes the same way; pull requests
+never do. Only the packages whose inputs changed are rebuilt: a firmware-only
+refresh does not ship a new kernel. QEMU is not a substitute for hardware.
 
 There is no modem/`rmtfs` stack. Wi-Fi and Bluetooth use the M.2 E-key slot.
 The device tree enables the slot's PCIe lane (Wi-Fi) and leaves its UART
