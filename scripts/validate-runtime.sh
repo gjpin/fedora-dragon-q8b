@@ -146,11 +146,18 @@ check_sound_card() {
 # Each USB-C port has a controller of its own (a600000 and a800000). When one
 # fails to start, its host controller is left without a driver.
 check_usb_c_controller() {
-    local dev=/sys/bus/platform/devices/$1.usb xhci
+    local dev=/sys/bus/platform/devices/$1.usb xhci role
     local ufs=/sys/bus/platform/devices/1d84000.ufshc
     for xhci in "$dev"/xhci-hcd.*; do
         [[ -e "$xhci/driver" ]] && return 0
     done
+    # With the usb-otg overlay a port with a host computer attached is a USB
+    # device and has no host controller (docs/hardware.md, USB-C device mode).
+    role=$(cat "/sys/class/usb_role/$1.usb-role-switch/role" 2>/dev/null || :)
+    if [[ "$role" == device ]]; then
+        printf 'note: %s.usb is in USB device role (usb-otg overlay), not a host\n' "$1"
+        return 0
+    fi
     printf 'the USB host controller of %s.usb is not running\n' "$1" >&2
     # Kernels without config/kernel-patches/0005-* restarted this port's PHY
     # while its controller started, on some boots; more often when the UFS
@@ -225,8 +232,8 @@ if command -v systemctl >/dev/null 2>&1; then
     check 'adsprpcd_audiopd.service is serving the audio PD' \
         check_fastrpc_daemon adsprpcd_audiopd.service adsp
 fi
-check 'the first USB-C port has a running host controller' check_usb_c_controller a600000
-check 'the second USB-C port has a running host controller' check_usb_c_controller a800000
+check 'the first USB-C port has a running host controller or is a USB device' check_usb_c_controller a600000
+check 'the second USB-C port has a running host controller or is a USB device' check_usb_c_controller a800000
 check 'both TC956x Ethernet ports have a network interface' check_tc956x_ethernet
 
 if command -v journalctl >/dev/null 2>&1; then

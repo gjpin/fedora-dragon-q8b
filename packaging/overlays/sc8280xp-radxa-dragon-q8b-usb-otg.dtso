@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Dragon Q8B / SC8280XP: enable USB-C OTG/DRD role switching on both ports.
+ *
+ * The base DT sets both dwc3 controllers to dr_mode = "host". This overlay
+ * switches them to OTG mode and registers the dwc3 USB role switch so UCSI
+ * (pmic_glink) can drive data-role changes: device when a host computer is
+ * attached, host again when it is unplugged.
+ *
+ * role-switch-default-mode keeps a port with nothing attached a host, as
+ * without the overlay. The binding's default is peripheral: the ports would
+ * then have no host controller until UCSI reports a USB device, and none at
+ * all on a boot where UCSI does not start.
+ *
+ * UCSI registers its Type-C ports only once both role switches exist. If
+ * either controller fails to probe, UCSI gives up after about 10 s and
+ * neither port switches automatically until the next boot (docs/hardware.md).
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	metadata {
+		title = "Set USB0/USB1 to OTG/DRD mode";
+		compatible = "radxa,dragon-q8b";
+		category = "misc";
+		exclusive = "usb_0_dwc3", "usb_1_dwc3";
+		description = "Set both Type-C USB controllers (a600000.usb, a800000.usb) to dr_mode=otg with usb-role-switch for UCSI-driven data role switching (host/gadget), host while nothing is attached.";
+	};
+};
+
+&usb_0_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "host";
+};
+
+&usb_1_dwc3 {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "host";
+};

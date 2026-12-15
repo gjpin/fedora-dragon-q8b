@@ -33,7 +33,7 @@ Install `dragon-q8b-support`; it pulls in the rest.
 | `dragon-q8b-kernel` | Ties the bundle to the exact kernel build it was published with, and protects that kernel from being removed by dnf's kernel retention limit. |
 | `dragon-q8b-firmware` | The firmware Fedora's `qcom-firmware` lacks for this board: Radxa's ADSP image (audio DSP, and the fan control of the optional heatsink), the CDSP image (NPU), the QUPv3 firmware, and the Hexagon DSP libraries. Also the link that lets the sound card find its AudioReach topology. |
 | `dragon-q8b-boot` | Makes Fedora boot the Q8B kernel with the Q8B device tree: kernel-install hooks that write the `devicetree` line of each boot entry, merge enabled overlays and keep a Q8B kernel as the default when Fedora installs a stock one. Adds the needed drivers and firmware to the initramfs and `clk_ignore_unused` to the kernel command line. Also gives a Bluetooth controller without an address a stable one, and installs `dragon-q8b-thermal` to choose the thermal governor. |
-| `dragon-q8b-overlays` | 21 device tree overlays for the expansion header (I²C, SPI with `spidev` or an ENC28J60, UART), PCIe on the FPC connector, and `no-ufs`. Switch them with `dragon-q8b-overlay enable\|disable\|list`. |
+| `dragon-q8b-overlays` | 22 device tree overlays for the expansion header (I²C, SPI with `spidev` or an ENC28J60, UART), PCIe on the FPC connector, `no-ufs`, and `usb-otg` for USB device mode on the USB-C ports. Switch them with `dragon-q8b-overlay enable\|disable\|list`. |
 | `dragon-q8b-alsa-ucm` | Radxa's ALSA UCM profile for the board, so the sound server finds the playback and capture devices of the WCD9385 codec. Fedora's own UCM files are not replaced. |
 | `dragon-q8b-fastrpc` | The board entry that tells Fedora's FastRPC runtime and its `adsprpcd`/`cdsprpcd` services where the Q8B DSP libraries are. Needed for anything that offloads to the DSPs or the NPU. |
 | `dragon-q8b-qnn` (recommended) | `dragon-q8b-qnn`: downloads Qualcomm's AI Runtime (QAIRT/QNN) from Qualcomm after you accept its licence, verifies and installs it, validates NPU access (HTP v68) and keeps the SDK up to date. The RPM does not contain the SDK. |
@@ -154,7 +154,7 @@ recovery, are in [docs/firmware-updates.md](docs/firmware-updates.md).
 
 | Command | Purpose | More |
 | --- | --- | --- |
-| `dragon-q8b-overlay enable\|disable\|list` | Device tree overlays for the expansion header, FPC PCIe and `no-ufs` | [docs/hardware.md](docs/hardware.md#device-tree-overlays) |
+| `dragon-q8b-overlay enable\|disable\|list` | Device tree overlays for the expansion header, FPC PCIe, `no-ufs` and USB-C device mode (`usb-otg`) | [docs/hardware.md](docs/hardware.md#device-tree-overlays) |
 | `dragon-q8b-thermal` | Show thermal zones, choose the thermal governor | [docs/hardware.md](docs/hardware.md#fan-and-thermal-governor) |
 | `dragon-q8b-qnn license\|install\|verify\|exec\|status` | Qualcomm QAIRT/QNN SDK for the NPU | [docs/qnn.md](docs/qnn.md) |
 | `dragon-q8b-edk2-update status\|update_spinor\|backup_spinor\|restore_spinor` | SPI NOR / EDK2 firmware | [docs/firmware-updates.md](docs/firmware-updates.md) |
