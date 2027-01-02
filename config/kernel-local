@@ -17,6 +17,9 @@ CONFIG_DWMAC_TC956X=m
 CONFIG_MTD_QCOM_SCM_STORAGE=m
 CONFIG_TCG_QCOM_TPM_QSEE=m
 
+# Radxa SVC GLINK hwmon fan control driver (Armbian queue, 0194). Not in stock Fedora.
+CONFIG_RADXA_SVC_GLINK=m
+
 # Iris video codec used by the Q8B DTS.
 CONFIG_VIDEO_QCOM_IRIS=m
 
