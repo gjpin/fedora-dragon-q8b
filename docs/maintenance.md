@@ -20,7 +20,8 @@ that installs from the COPR may reboot into the result.
 
 The scheduled refresh workflow (`.github/workflows/refresh-vendor.yml`)
 checks Radxa's firmware, EDK2 firmware, overlays and ALSA UCM, Armbian's
-`sc8280xp-edge` queue, Qualcomm's QAIRT catalogue and the Fedora 45 kernel.
+`sc8280xp-<major>.<minor>` queue (matching the Fedora kernel series),
+Qualcomm's QAIRT catalogue and the Fedora 45 kernel.
 When one changes, it updates the pins on the branch `bot/vendor-refresh` and
 opens a pull request. It never commits to `main`.
 
@@ -70,10 +71,11 @@ pull request is opened.
 ## The Armbian patch queue
 
 The kernel patches and the Q8B board device tree both come from Armbian's
-pinned `sc8280xp-edge` queue, because the drivers in that queue (for example
-the TC956x Ethernet stack) are written against that device tree.
+pinned `sc8280xp-<major>.<minor>` queue (matching the Fedora kernel series),
+because the drivers in that queue (for example the TC956x Ethernet stack) are
+written against that device tree.
 
-The queue is every patch in Armbian's `sc8280xp-edge` directory except those
+The queue is every patch in that Armbian directory except those
 in `config/armbian-sc8280xp-edge-patches.exclude` (other boards and
 build-system tweaks). To drop a patch, add it to that file and run
 `scripts/apply-armbian-excludes.sh`, which updates the patch list, the

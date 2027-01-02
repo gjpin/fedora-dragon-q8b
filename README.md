@@ -10,8 +10,8 @@ The packages are built for **Fedora 45 on aarch64** and published in the COPR
 project [`gjpin/dragon-q8b`](https://copr.fedorainfracloud.org/coprs/gjpin/dragon-q8b/).
 
 The kernel is built from Fedora's own kernel source. Its patches and the Q8B
-device tree come from Armbian's `sc8280xp-edge` queue; the firmware, the
-expansion-header overlays, the ALSA UCM profiles and the EDK2 images come
+device tree come from Armbian's `sc8280xp-<major>.<minor>` queue; the firmware,
+the expansion-header overlays, the ALSA UCM profiles and the EDK2 images come
 from Radxa.
 
 > **UFS is not supported.** No UFS module has been tested with these

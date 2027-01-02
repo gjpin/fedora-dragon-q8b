@@ -2,8 +2,9 @@
 
 This project treats Radxa OS as the reference for what the board must do, and
 takes the kernel side (patches and the board device tree) from Armbian's
-mainline-based `sc8280xp-edge` queue, which is what applies to a Fedora
-kernel. Firmware, overlays and ALSA UCM come from Radxa.
+mainline-based `sc8280xp-<major>.<minor>` queue (matching the Fedora kernel
+series), which is what applies to a Fedora kernel. Firmware, overlays and ALSA
+UCM come from Radxa.
 
 ## What is taken from Radxa OS
 
@@ -48,10 +49,11 @@ and only the Q8B profiles plus the conf.d lookup files are packaged.
 ## Kernel refresh flow
 
 1. `refresh-vendor.sh` resolves the latest Radxa firmware, overlay and ALSA
-   UCM refs, the last Armbian commit that touched `sc8280xp-edge`, and the
-   newest kernel Fedora has released as a stable update for Fedora 45 (from
-   Bodhi, with the dist-git commit Koji built it from; never an older build
-   than the current pin). The Armbian queue is every patch in that directory
+   UCM refs, the newest kernel Fedora has released as a stable update for
+   Fedora 45 (from Bodhi, with the dist-git commit Koji built it from; never
+   an older build than the current pin), and the last Armbian commit that
+   touched `patch/kernel/archive/sc8280xp-<major>.<minor>` for that kernel
+   series. The Armbian queue is every patch in that directory
    except `config/armbian-sc8280xp-edge-patches.exclude`, and it includes
    Armbian's Q8B board DTS series. Every value taken from upstream is checked
    against a strict pattern before it is written to a file that scripts

@@ -252,7 +252,7 @@ if [[ ${#selected_packages[@]} -eq 0 && "$mode_all" -eq 0 && "$mode_none" -eq 0 
                         if grep -Eq '^[+-]EDL_NG' <<< "$env_diff"; then select_pkg edl-ng; fi
                         if grep -Eq '^[+-]EDK2_QUALCOMM' <<< "$env_diff"; then select_pkg dragon-q8b-edk2; fi
                         if grep -Eq '^[+-]QAIRT' <<< "$env_diff"; then select_pkg dragon-q8b-qnn; fi
-                        if grep -Eq '^[+-](ARMBIAN|FEDORA_KERNEL)' <<< "$env_diff"; then
+                        if grep -Eq '^[+-](ARMBIAN_REF=|FEDORA_KERNEL_)' <<< "$env_diff"; then
                             select_pkg kernel
                             select_pkg dragon-q8b-kernel
                         fi

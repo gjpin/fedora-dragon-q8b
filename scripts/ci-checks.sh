@@ -134,6 +134,19 @@ lock_commit 'edk2_qualcomm_ref: "b"' 'armbian_edk2_extension_sha256: "b"' 'edl_n
 test "$(detect_lock)" = "edl-ng"
 lock_commit 'edk2_qualcomm_ref: "b"' 'armbian_edk2_extension_sha256: "b"' 'edl_ng_archive_sha256: "b"' 'armbian_ref: "b"'
 test "$(detect_lock)" = "kernel dragon-q8b-kernel"
+# Changing only ARMBIAN_PATCH_DIR / ARMBIAN_PATCH_DIR_PREFIX in dragon-q8b.env
+# (used by refresh-vendor.sh) must not rebuild the kernel; ARMBIAN_REF does.
+mkdir -p "$lock_repo/config"
+env_commit() {
+    printf '%s\n' "$@" > "$lock_repo/config/dragon-q8b.env"
+    git -C "$lock_repo" add config/dragon-q8b.env
+    git -C "$lock_repo" -c user.name=ci -c user.email=ci@example.invalid commit -qm env
+}
+env_commit 'ARMBIAN_REF=aaa' 'ARMBIAN_PATCH_DIR=patch/kernel/archive/sc8280xp-edge'
+env_commit 'ARMBIAN_REF=aaa' 'ARMBIAN_PATCH_DIR_PREFIX=patch/kernel/archive/sc8280xp-' 'ARMBIAN_PATCH_DIR=patch/kernel/archive/sc8280xp-7.3'
+test -z "$(detect_lock)"
+env_commit 'ARMBIAN_REF=bbb' 'ARMBIAN_PATCH_DIR_PREFIX=patch/kernel/archive/sc8280xp-' 'ARMBIAN_PATCH_DIR=patch/kernel/archive/sc8280xp-7.3'
+test "$(detect_lock)" = "kernel dragon-q8b-kernel"
 # A misspelt package name is an error, not an empty selection.
 fails detect --packages kernal || fail "detect-affected-packages.sh accepted an unknown package"
 fails detect --packages "boot,nonsense" || fail "detect-affected-packages.sh accepted an unknown package"

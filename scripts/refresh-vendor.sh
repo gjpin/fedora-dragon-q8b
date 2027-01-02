@@ -136,6 +136,31 @@ github_json() {
         "$url" --output "$dest"
 }
 
+# Check whether PATH exists on BRANCH of OWNER/REPO (HTTP 200 vs 404).
+# Fails on unexpected errors rather than misreporting an outage as missing.
+github_path_exists() {
+    local repo=$1 branch=$2 path=$3 attempt code
+    local -a curl_args=(--silent --location --output /dev/null --write-out '%{http_code}')
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+        curl_args+=(-H "Authorization: Bearer $GITHUB_TOKEN")
+    fi
+    for attempt in 1 2 3 4; do
+        code=$(curl "${curl_args[@]}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${repo}/contents/${path}?ref=${branch}") || code=000
+        case "$code" in
+            200) return 0 ;;
+            404) return 1 ;;
+            *)
+                if [[ "$attempt" -eq 4 ]]; then
+                    echo "GitHub API returned HTTP $code checking ${repo}:${path} at ${branch}" >&2
+                    exit 1
+                fi
+                sleep $((attempt * 2))
+                ;;
+        esac
+    done
+}
+
 # Last commit on BRANCH of OWNER/REPO that touched PATH. Pinning to this
 # instead of the branch head keeps unrelated upstream commits from looking
 # like kernel input changes (and triggering kernel rebuilds).
@@ -210,12 +235,14 @@ fedora_kernel_commit=$FEDORA_KERNEL_COMMIT
 # shellcheck disable=SC2153
 fedora_kernel_version=$FEDORA_KERNEL_VERSION
 fedora_kernel_nvr=${FEDORA_KERNEL_NVR:-}
+# shellcheck disable=SC2153
+armbian_patch_dir=$ARMBIAN_PATCH_DIR
+armbian_patch_dir_prefix=${ARMBIAN_PATCH_DIR_PREFIX:-patch/kernel/archive/sc8280xp-}
 if [[ "$hold_kernel" -eq 1 ]]; then
     echo "Holding kernel inputs at their current pins"
     # shellcheck disable=SC2153
     armbian_ref=$ARMBIAN_REF
 else
-    armbian_ref=$(github_last_commit_for_path armbian/build main "$ARMBIAN_PATCH_DIR")
     # Bodhi or Koji being unreachable says nothing about the kernel, so the
     # pin is kept and the rest of the refresh goes ahead.
     stable_nvr=$(fedora_stable_kernel_nvr) || stable_nvr=
@@ -239,9 +266,24 @@ else
             echo "warning: Koji did not return the dist-git commit of $stable_nvr; keeping ${fedora_kernel_nvr:-the current pin}" >&2
         fi
     fi
+    # Armbian keeps sc8280xp patches under versioned directories matching the
+    # kernel major.minor series (e.g. patch/kernel/archive/sc8280xp-7.3).
+    IFS=. read -r kernel_major kernel_minor _ <<< "$fedora_kernel_version"
+    candidate_armbian_dir="${armbian_patch_dir_prefix}${kernel_major}.${kernel_minor}"
+    if github_path_exists armbian/build main "$candidate_armbian_dir"; then
+        armbian_patch_dir=$candidate_armbian_dir
+    elif [[ "$armbian_patch_dir" != "$candidate_armbian_dir" ]] && \
+            github_path_exists armbian/build main "$armbian_patch_dir"; then
+        echo "warning: Armbian has no ${candidate_armbian_dir} on main for Fedora kernel ${fedora_kernel_version}; keeping ${armbian_patch_dir}" >&2
+    else
+        echo "Armbian patch directory '${candidate_armbian_dir}' does not exist on armbian/build main" >&2
+        exit 1
+    fi
+    armbian_ref=$(github_last_commit_for_path armbian/build main "$armbian_patch_dir")
 fi
 require_match "Radxa firmware commit" "$radxa_firmware_ref" "$commit_re"
 require_match "Radxa overlays commit" "$radxa_overlays_ref" "$commit_re"
+require_match "Armbian patch directory" "$armbian_patch_dir" '^[A-Za-z0-9._/-]+$'
 require_match "Armbian commit" "$armbian_ref" "$commit_re"
 require_match "Radxa EDK2 firmware commit" "$edk2_qualcomm_ref" "$commit_re"
 require_match "Fedora kernel dist-git commit" "$fedora_kernel_commit" "$commit_re"
@@ -360,13 +402,13 @@ if [[ "$hold_kernel" -eq 1 ]]; then
 else
     armbian_dir_json="$work_dir/armbian-dir.json"
     github_json \
-        "https://api.github.com/repos/armbian/build/contents/${ARMBIAN_PATCH_DIR}?ref=${armbian_ref}" \
+        "https://api.github.com/repos/armbian/build/contents/${armbian_patch_dir}?ref=${armbian_ref}" \
         "$armbian_dir_json"
     mapfile -t upstream_patches < <(jq -r '
         .[] | select(.type == "file" and (.name | endswith(".patch"))) | .name
     ' "$armbian_dir_json" | LC_ALL=C sort)
     [[ ${#upstream_patches[@]} -gt 0 ]] || {
-        echo "Armbian ${ARMBIAN_PATCH_DIR} at ${armbian_ref} has no patches" >&2
+        echo "Armbian ${armbian_patch_dir} at ${armbian_ref} has no patches" >&2
         exit 1
     }
     declare -A excluded=() upstream_set=()
@@ -386,7 +428,7 @@ else
             echo "warning: excluded Armbian patch no longer exists upstream: $name" >&2
     done
     : > "$patch_manifest"
-    patch_base_url="https://raw.githubusercontent.com/armbian/build/${armbian_ref}/${ARMBIAN_PATCH_DIR}"
+    patch_base_url="https://raw.githubusercontent.com/armbian/build/${armbian_ref}/${armbian_patch_dir}"
     while IFS= read -r patch_name; do
         patch_file="$patch_dir/$patch_name"
         echo "Downloading Armbian patch $patch_name"
@@ -440,6 +482,7 @@ replace_config "$config_file" RADXA_OVERLAYS_REF "$radxa_overlays_ref"
 replace_config "$config_file" EDK2_QUALCOMM_REF "$edk2_qualcomm_ref"
 replace_config "$config_file" EDK2_QUALCOMM_VERSION "$edk2_qualcomm_version"
 replace_config "$config_file" ARMBIAN_REF "$armbian_ref"
+replace_config "$config_file" ARMBIAN_PATCH_DIR "$armbian_patch_dir"
 replace_config "$config_file" ALSA_UCM_VERSION "$alsa_version"
 replace_config "$config_file" FEDORA_KERNEL_COMMIT "$fedora_kernel_commit"
 replace_config "$config_file" FEDORA_KERNEL_VERSION "$fedora_kernel_version"
@@ -494,7 +537,9 @@ manifest="$stage/vendor/SHA256SUMS"
     while IFS= read -r path; do sha256sum "$path"; done) > "$manifest"
 
 kernel_changed=0
-if [[ "$fedora_kernel_commit" != "$FEDORA_KERNEL_COMMIT" || "$armbian_ref" != "$ARMBIAN_REF" ]] || \
+if [[ "$fedora_kernel_commit" != "$FEDORA_KERNEL_COMMIT" || \
+        "$armbian_ref" != "$ARMBIAN_REF" || \
+        "$armbian_patch_dir" != "$ARMBIAN_PATCH_DIR" ]] || \
         ! cmp -s "$patch_list" "$repo_root/config/armbian-sc8280xp-edge-patches.list" || \
         ! cmp -s "$patch_manifest" "$repo_root/config/armbian-sc8280xp-edge-patches.sha256"; then
     kernel_changed=1
