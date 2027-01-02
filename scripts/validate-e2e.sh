@@ -786,7 +786,6 @@ echo "--- Section 11: Systemd Unit Enablement ---"
 if command -v systemctl >/dev/null 2>&1; then
     units_to_check=(
         "dragon-q8b-bt.service"
-        "dragon-q8b-thermal.service"
         "tqftpserv.service"
     )
     for u in "${units_to_check[@]}"; do
@@ -808,59 +807,23 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-# Section 12: Thermal Governor & Cooling Management
+# Section 12: Retired Thermal Helper Absent
 # -----------------------------------------------------------------------------
 echo
-echo "--- Section 12: Thermal Governor & Cooling Management ---"
+echo "--- Section 12: Retired Thermal Helper Absent ---"
 
-thermal_bin="/usr/libexec/dragon-q8b-thermal"
-if [[ ! -x "$thermal_bin" && -x "/usr/bin/dragon-q8b-thermal" ]]; then
-    thermal_bin="/usr/bin/dragon-q8b-thermal"
-fi
-
-if [[ -x "$thermal_bin" ]]; then
-    log_ok "Thermal management binary $thermal_bin is executable"
-
-    if "$thermal_bin" --help >/dev/null 2>&1; then
-        log_ok "Thermal tool responds to --help"
+for retired_path in \
+    /usr/bin/dragon-q8b-thermal \
+    /usr/libexec/dragon-q8b-thermal \
+    /usr/lib/systemd/system/dragon-q8b-thermal.service \
+    /usr/lib/udev/rules.d/85-dragon-q8b-thermal.rules \
+    /usr/lib/tmpfiles.d/dragon-q8b-thermal.conf; do
+    if [[ -e "$retired_path" || -L "$retired_path" ]]; then
+        log_fail "Retired thermal file absent ($retired_path)" "unexpected file still installed"
     else
-        log_fail "Thermal tool --help" "command failed"
+        log_ok "Retired thermal file absent: $retired_path"
     fi
-
-    if "$thermal_bin" --status >/dev/null 2>&1; then
-        log_ok "Thermal tool responds to --status"
-    else
-        log_fail "Thermal tool --status" "status command failed"
-    fi
-
-    if "$thermal_bin" --dry-run -m step_wise -p >/dev/null 2>&1; then
-        log_ok "Thermal tool dry-run execution succeeded"
-    else
-        log_fail "Thermal tool dry-run execution" "dry-run command failed"
-    fi
-else
-    log_fail "Thermal management binary executable" "missing /usr/libexec/dragon-q8b-thermal or /usr/bin/dragon-q8b-thermal"
-fi
-
-thermal_conf="/etc/dragon-q8b/thermal.conf"
-if [[ -f "$thermal_conf" ]]; then
-    log_ok "Thermal configuration file $thermal_conf exists"
-    # Fedora kernels build step_wise, fair_share and user_space only.
-    if grep -Eq '^[[:space:]]*GOVERNOR=step_wise' "$thermal_conf"; then
-        log_ok "Thermal configuration defaults to step_wise (a governor Fedora's kernel builds)"
-    else
-        log_fail "Thermal configuration default governor" "expected GOVERNOR=step_wise in $thermal_conf"
-    fi
-else
-    log_fail "Thermal configuration file exists" "missing $thermal_conf"
-fi
-if [[ -e /usr/lib/tmpfiles.d/dragon-q8b-thermal.conf ]]; then
-    log_fail "Thermal tmpfiles rule removed" "/usr/lib/tmpfiles.d/dragon-q8b-thermal.conf writes a governor at every boot"
-elif [[ -f /usr/lib/udev/rules.d/85-dragon-q8b-thermal.rules ]]; then
-    log_ok "Thermal governor is applied to late thermal zones by a udev rule"
-else
-    log_fail "Thermal udev rule" "missing /usr/lib/udev/rules.d/85-dragon-q8b-thermal.rules"
-fi
+done
 
 # -----------------------------------------------------------------------------
 # Test Summary

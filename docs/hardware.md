@@ -189,20 +189,13 @@ on system load and temperature telemetry. If ADSP firmware is not loaded, the
 fan spins at full speed as a hardware fail-safe. No device tree overlay or
 Linux `pwm-fan` driver is required.
 
-The thermal governor, which controls throttling of the SoC, stays
-`step_wise`, the default of Fedora's kernel. Fedora does not build Radxa OS's
-`power_allocator`. `dragon-q8b-thermal` can select any governor the running
-kernel offers:
+On kernels carrying the `radxa-svc-glink` driver (`CONFIG_RADXA_SVC_GLINK`),
+the ADSP fan service is also exposed through the standard Linux hwmon
+interface (`pwm1` and `pwm1_enable`: `0` full speed, `1` manual PWM `0`–`255`,
+`2` automatic quiet curve, `3` automatic performance curve).
 
-```shell
-dragon-q8b-thermal --status                  # temperatures, governors, cooling devices
-sudo dragon-q8b-thermal -m fair_share -p     # switch and keep across reboots
-sudo dragon-q8b-thermal --menu               # interactive menu
-```
-
-The persistent choice is `GOVERNOR=` in `/etc/dragon-q8b/thermal.conf`.
-`dragon-q8b-thermal.service` applies it at boot, and a udev rule applies it
-to thermal zones that appear later.
+SoC thermal throttling uses Fedora's default `step_wise` governor across all
+thermal zones (Fedora does not build Radxa OS's `power_allocator`).
 
 ## Hardware watchdog
 

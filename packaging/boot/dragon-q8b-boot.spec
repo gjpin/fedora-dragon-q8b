@@ -1,6 +1,5 @@
 %{!?package_release:%global package_release 1}
 %{!?_presetdir:%global _presetdir %{_prefix}/lib/systemd/system-preset}
-%{!?_udevrulesdir:%global _udevrulesdir %{_prefix}/lib/udev/rules.d}
 
 Name:           dragon-q8b-boot
 Version:        0.1.0
@@ -23,22 +22,17 @@ Source1:        dragon-q8b-bt.conf
 Source2:        40-dragon-q8b.conf
 Source3:        dragon-q8b-refresh-boot
 Source4:        dragon-q8b-bt.service
-Source5:        dragon-q8b-thermal
-Source6:        dragon-q8b-thermal.conf
 Source7:        50-dragon-q8b.install
 Source8:        91-dragon-q8b.install
 Source9:        cmdline.tokens
-Source10:       dragon-q8b-thermal.service
-Source11:       85-dragon-q8b-thermal.rules
 Source12:       50-dragon-q8b.preset
 Source13:       dragon-q8b-cmdline
 Source14:       96-dragon-q8b.install
 
 %description
 Installs Dragon Q8B kernel-install hooks, append-only kernel command-line
-tokens, Qualcomm firmware initramfs policy, Bluetooth address setup, and
-thermal governor configuration. Kernel packages rebuild initramfs; this RPM
-does not call dracut.
+tokens, Qualcomm firmware initramfs policy, and Bluetooth address setup.
+Kernel packages rebuild initramfs; this RPM does not call dracut.
 
 %prep
 
@@ -50,23 +44,18 @@ install -Dpm0644 %{SOURCE1} %{buildroot}%{_sysconfdir}/dragon-q8b/bluetooth.conf
 install -Dpm0644 %{SOURCE2} %{buildroot}%{_sysconfdir}/dracut.conf.d/40-dragon-q8b.conf
 install -Dpm0755 %{SOURCE3} %{buildroot}%{_libexecdir}/dragon-q8b-refresh-boot
 install -Dpm0644 %{SOURCE4} %{buildroot}%{_unitdir}/dragon-q8b-bt.service
-install -Dpm0755 %{SOURCE5} %{buildroot}%{_libexecdir}/dragon-q8b-thermal
-install -d %{buildroot}%{_bindir}
-ln -s ../libexec/dragon-q8b-thermal %{buildroot}%{_bindir}/dragon-q8b-thermal
-install -Dpm0644 %{SOURCE6} %{buildroot}%{_sysconfdir}/dragon-q8b/thermal.conf
 install -Dpm0755 %{SOURCE7} %{buildroot}%{_prefix}/lib/kernel/install.d/50-dragon-q8b.install
 install -Dpm0755 %{SOURCE8} %{buildroot}%{_prefix}/lib/kernel/install.d/91-dragon-q8b.install
 install -Dpm0644 %{SOURCE9} %{buildroot}%{_prefix}/lib/dragon-q8b/cmdline.tokens
-install -Dpm0644 %{SOURCE10} %{buildroot}%{_unitdir}/dragon-q8b-thermal.service
-install -Dpm0644 %{SOURCE11} %{buildroot}%{_udevrulesdir}/85-dragon-q8b-thermal.rules
 install -Dpm0644 %{SOURCE12} %{buildroot}%{_presetdir}/50-dragon-q8b.preset
 install -Dpm0755 %{SOURCE13} %{buildroot}%{_libexecdir}/dragon-q8b-cmdline
 install -Dpm0755 %{SOURCE14} %{buildroot}%{_prefix}/lib/kernel/install.d/96-dragon-q8b.install
 install -d %{buildroot}%{_sharedstatedir}/dragon-q8b
 
 %post
-%systemd_post dragon-q8b-bt.service dragon-q8b-thermal.service
-%udev_rules_update
+# Clean up any leftover enablement symlink from the retired thermal service.
+rm -f /etc/systemd/system/multi-user.target.wants/dragon-q8b-thermal.service || :
+%systemd_post dragon-q8b-bt.service
 if [ -x %{_libexecdir}/dragon-q8b-cmdline ]; then
     %{_libexecdir}/dragon-q8b-cmdline apply || :
 fi
@@ -75,39 +64,38 @@ if [ -x %{_libexecdir}/dragon-q8b-refresh-boot ]; then
 fi
 
 %preun
-%systemd_preun dragon-q8b-bt.service dragon-q8b-thermal.service
+%systemd_preun dragon-q8b-bt.service
 if [ "$1" -eq 0 ] && [ -x %{_libexecdir}/dragon-q8b-cmdline ]; then
     %{_libexecdir}/dragon-q8b-cmdline remove || :
 fi
 
 %postun
-%systemd_postun_with_restart dragon-q8b-bt.service dragon-q8b-thermal.service
-%udev_rules_update
+%systemd_postun_with_restart dragon-q8b-bt.service
 
 %files
 %dir %{_sysconfdir}/dragon-q8b
 %config(noreplace) %{_sysconfdir}/dragon-q8b/bluetooth.conf
-%config(noreplace) %{_sysconfdir}/dragon-q8b/thermal.conf
 %config(noreplace) %{_sysconfdir}/dracut.conf.d/40-dragon-q8b.conf
-%{_bindir}/dragon-q8b-thermal
 %{_unitdir}/dragon-q8b-bt.service
-%{_unitdir}/dragon-q8b-thermal.service
 %{_libexecdir}/dragon-q8b-bt-address
 %{_libexecdir}/dragon-q8b-refresh-boot
-%{_libexecdir}/dragon-q8b-thermal
 %{_libexecdir}/dragon-q8b-cmdline
 %{_prefix}/lib/kernel/install.d/50-dragon-q8b.install
 %{_prefix}/lib/kernel/install.d/91-dragon-q8b.install
 %{_prefix}/lib/kernel/install.d/96-dragon-q8b.install
 %dir %{_prefix}/lib/dragon-q8b
 %{_prefix}/lib/dragon-q8b/cmdline.tokens
-%{_udevrulesdir}/85-dragon-q8b-thermal.rules
 # Tokens dragon-q8b-cmdline added and may therefore remove again.
 %dir %{_sharedstatedir}/dragon-q8b
 %ghost %attr(0644,root,root) %{_sharedstatedir}/dragon-q8b/cmdline-owned
 %{_presetdir}/50-dragon-q8b.preset
 
 %changelog
+* Sat Jan 02 2027 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-9
+- Retire dragon-q8b-thermal, its systemd unit, udev rule and config file:
+  Fedora's kernel already defaults to step_wise and ADSP firmware manages the
+  fan autonomously (with standard hwmon control via radxa-svc-glink).
+
 * Fri Dec 11 2026 Dragon Q8B Maintainers <maintainers@example.invalid> - 0.1.0-8
 - Put the BLS devicetree line right after initrd. Fedora's GRUB stops reading
   an entry at its first blank line, and the line used to be appended below the

@@ -47,7 +47,6 @@ shell_sources=(
     packaging/boot/dragon-q8b-bt-address
     packaging/boot/dragon-q8b-refresh-boot
     packaging/boot/dragon-q8b-cmdline
-    packaging/boot/dragon-q8b-thermal
     packaging/boot/50-dragon-q8b.install
     packaging/boot/91-dragon-q8b.install
     packaging/boot/96-dragon-q8b.install
@@ -257,14 +256,18 @@ fails grep -Eq 'HEAD:main|HEAD:refs/heads/main|gh workflow run|gh pr merge' .git
     fail "refresh-vendor.yml pushes to main, merges or dispatches a publish"
 
 step "Board helpers"
-# The thermal default must be a governor Fedora's kernel builds.
-grep -Fxq 'GOVERNOR=step_wise' packaging/boot/dragon-q8b-thermal.conf
 # Every forced dracut driver name is spelled as a module name.
 fails grep -Fq 'ufshcd_platform' packaging/boot/40-dragon-q8b.conf
 test ! -e packaging/overlays/sc8280xp-radxa-dragon-q8b-pwm-fan.dtso
 fails grep -Fxq 'local:sc8280xp-radxa-dragon-q8b-pwm-fan' config/overlays.list
-fails bash packaging/boot/dragon-q8b-thermal --fan-speed 3 || \
-    fail "dragon-q8b-thermal accepted the retired --fan-speed option"
+# dragon-q8b-thermal is retired (Fedora defaults to step_wise; ADSP handles the fan).
+for retired_thermal in \
+    packaging/boot/dragon-q8b-thermal \
+    packaging/boot/dragon-q8b-thermal.conf \
+    packaging/boot/dragon-q8b-thermal.service \
+    packaging/boot/85-dragon-q8b-thermal.rules; do
+    test ! -e "$retired_thermal" || fail "retired thermal file still exists: $retired_thermal"
+done
 
 # UCM link helper: a long name that is not packaged gets a symlink.
 ucm_tmp="$work/ucm"
@@ -988,9 +991,8 @@ has_file "$boot_files" /usr/lib/dragon-q8b/cmdline.tokens
 has_file "$boot_files" /usr/libexec/dragon-q8b-cmdline
 # The default-entry guard must run after Fedora's 95-set-boot-entry.install.
 has_file "$boot_files" /usr/lib/kernel/install.d/96-dragon-q8b.install
-has_file "$boot_files" /usr/lib/udev/rules.d/85-dragon-q8b-thermal.rules
-if grep -q 'tmpfiles.d' <<<"$boot_files"; then
-    fail "boot RPM must not write a thermal governor from tmpfiles.d"
+if grep -q 'dragon-q8b-thermal\|tmpfiles\.d' <<<"$boot_files"; then
+    fail "boot RPM must not ship retired dragon-q8b-thermal files or tmpfiles.d"
 fi
 if grep -Eq 'kernel/cmdline(\.d)?' <<<"$boot_files"; then
     fail "boot RPM must not ship /usr/lib/kernel/cmdline or cmdline.d"

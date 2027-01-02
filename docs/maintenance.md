@@ -181,8 +181,6 @@ It then validates:
 - **ALSA UCM profiles**: the Q8B UCM2 profiles under `/usr/share/alsa/ucm2`,
   the conf.d aliases for the likely sound card long names, and the helper
   that links the profile to the actual long name.
-- **Thermal management**: `dragon-q8b-thermal`, the `step_wise` default, the
-  udev rule for late thermal zones, and persistence of the configuration.
 
 QEMU is not a substitute for hardware. After a kernel or firmware refresh,
 validate on a board as described in

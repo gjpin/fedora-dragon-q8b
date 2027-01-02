@@ -160,9 +160,6 @@ if command -v systemctl >/dev/null 2>&1; then
     if systemctl list-unit-files dragon-q8b-bt.service >/dev/null 2>&1; then
         systemctl enable dragon-q8b-bt.service || warn "could not enable dragon-q8b-bt.service"
     fi
-    if systemctl list-unit-files dragon-q8b-thermal.service >/dev/null 2>&1; then
-        systemctl enable dragon-q8b-thermal.service || warn "could not enable dragon-q8b-thermal.service"
-    fi
     if systemctl list-unit-files bluetooth.service >/dev/null 2>&1; then
         systemctl enable bluetooth.service || warn "could not enable bluetooth.service"
     fi
@@ -177,9 +174,6 @@ fi
 
 if [[ -x /usr/libexec/dragon-q8b-refresh-boot ]]; then
     /usr/libexec/dragon-q8b-refresh-boot || warn "could not update all Fedora boot entries"
-fi
-if [[ -x /usr/libexec/dragon-q8b-thermal ]]; then
-    /usr/libexec/dragon-q8b-thermal --apply-config || warn "could not apply thermal governor configuration"
 fi
 if [[ $skip_dracut -eq 0 ]] && command -v dracut >/dev/null 2>&1; then
     found_dragon_kernel=0
